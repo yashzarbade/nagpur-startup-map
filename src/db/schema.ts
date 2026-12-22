@@ -755,3 +755,77 @@ export const jobAlerts = pgTable(
     index("job_alerts_city_idx").on(table.cityId),
   ]
 );
+
+// ─── Ad Request Enums ────────────────────────────────────────────────────────
+
+export const adRequestStatusEnum = pgEnum("ad_request_status", [
+  "PENDING_PAYMENT",
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "ACTIVE",
+  "REJECTED",
+  "EXPIRED",
+]);
+
+export const adPlanEnum = pgEnum("ad_plan", [
+  "STARTER_1DAY",
+  "GROWTH_7DAY",
+  "PRO_30DAY",
+]);
+
+// ─── Ad Requests ─────────────────────────────────────────────────────────────
+
+export const adRequests = pgTable(
+  "ad_requests",
+  {
+    id: serial("id").primaryKey(),
+    // Unique request ID for communication
+    requestId: varchar("request_id", { length: 50 }).notNull(),
+    // Advertiser details
+    companyName: varchar("company_name", { length: 255 }).notNull(),
+    websiteUrl: text("website_url").notNull(),
+    cityTarget: varchar("city_target", { length: 100 }).notNull(),
+    tagline: varchar("tagline", { length: 300 }),
+    contactName: varchar("contact_name", { length: 255 }).notNull(),
+    contactEmail: varchar("contact_email", { length: 255 }).notNull(),
+    // Plan
+    plan: adPlanEnum("plan").notNull(),
+    planLabel: varchar("plan_label", { length: 100 }).notNull(),
+    planPrice: integer("plan_price").notNull(), // in INR
+    planDays: integer("plan_days").notNull(),
+    // Payment
+    utrNumber: varchar("utr_number", { length: 100 }),
+    paymentScreenshotPath: text("payment_screenshot_path"), // private server path, not public
+    // Creative
+    bannerImagePath: text("banner_image_path"), // private server path
+    // Status lifecycle
+    status: adRequestStatusEnum("status").notNull().default("PENDING_PAYMENT"),
+    adminNotes: text("admin_notes"),
+    rejectionReason: text("rejection_reason"),
+    // Activation window
+    activatedAt: timestamp("activated_at"),
+    expiresAt: timestamp("expires_at"),
+    // City FK (optional — target city may be cross-city)
+    cityId: integer("city_id").references(() => cities.id, { onDelete: "set null" }),
+    // Submission tracking
+    submittedAt: timestamp("submitted_at").notNull().defaultNow(),
+    reviewedAt: timestamp("reviewed_at"),
+    reviewedBy: text("reviewed_by"),
+    // Email notification tracking
+    ownerEmailSent: boolean("owner_email_sent").notNull().default(false),
+    ownerEmailError: text("owner_email_error"),
+    advertiserEmailSent: boolean("advertiser_email_sent").notNull().default(false),
+    // Rate-limit / spam prevention
+    submitterIp: varchar("submitter_ip", { length: 45 }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("ad_requests_request_id_idx").on(table.requestId),
+    index("ad_requests_status_idx").on(table.status),
+    index("ad_requests_email_idx").on(table.contactEmail),
+    index("ad_requests_expires_idx").on(table.expiresAt),
+    index("ad_requests_city_idx").on(table.cityId),
+    index("ad_requests_created_idx").on(table.createdAt),
+  ]
+);

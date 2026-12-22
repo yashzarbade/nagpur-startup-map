@@ -2566,30 +2566,46 @@ export function getStats() {
 }
 
 export function getCompaniesForCity(citySlug: string): CompanyData[] {
-  if (citySlug.toLowerCase() === "indore") {
+  const normalized = citySlug.toLowerCase().trim();
+  if (normalized === "indore") {
     return INDORE_COMPANIES_DATA;
   }
-  return COMPANIES_DATA;
+  if (normalized === "nagpur") {
+    return COMPANIES_DATA;
+  }
+  return [];
 }
 
 export function getJobsForCity(citySlug: string): JobData[] {
-  if (citySlug.toLowerCase() === "indore") {
+  const normalized = citySlug.toLowerCase().trim();
+  if (normalized === "indore") {
     return INDORE_JOBS_DATA;
   }
-  return JOBS_DATA;
+  if (normalized === "nagpur") {
+    return JOBS_DATA;
+  }
+  return [];
 }
 
 export function getEventsForCity(citySlug: string): EventData[] {
-  if (citySlug.toLowerCase() === "indore") {
+  const normalized = citySlug.toLowerCase().trim();
+  if (normalized === "indore") {
     return INDORE_EVENTS_DATA;
   }
-  return EVENTS_DATA;
+  if (normalized === "nagpur") {
+    return EVENTS_DATA;
+  }
+  return [];
 }
 
 export function getFoundersForCity(citySlug: string): FounderData[] {
-  if (citySlug.toLowerCase() === "indore") {
+  const normalized = citySlug.toLowerCase().trim();
+  if (normalized === "indore") {
     return INDORE_FOUNDERS_DATA;
   }
-  return FOUNDERS_DATA;
+  if (normalized === "nagpur") {
+    return FOUNDERS_DATA;
+  }
+  return [];
 }
 

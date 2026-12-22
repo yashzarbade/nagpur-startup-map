@@ -104,7 +104,42 @@ export const KNOWN_CITIES: Record<string, CityConfig> = {
   },
 };
 
-export const DEFAULT_CITY_SLUG = "nagpur";
+import {
+  DEFAULT_CITY_SLUG,
+  FALLBACK_CITY_ID_TO_SLUG,
+  resolveCitySlug,
+} from "@/lib/city-utils";
+
+export { DEFAULT_CITY_SLUG, FALLBACK_CITY_ID_TO_SLUG, resolveCitySlug };
+
+/**
+ * Build a live cityId -> slug map from the database cities table.
+ */
+export async function getCitySlugMap(): Promise<Record<number, string>> {
+  const map: Record<number, string> = { ...FALLBACK_CITY_ID_TO_SLUG };
+  try {
+    const rows = await db
+      .select({ id: cities.id, slug: cities.slug })
+      .from(cities);
+    for (const row of rows) {
+      map[row.id] = row.slug;
+    }
+  } catch (error) {
+    console.error("[cities] Error building citySlugMap:", error);
+  }
+  return map;
+}
+
+/**
+ * Get a city's display name by cityId (from known fallback or live map).
+ */
+export function getCityNameFromId(
+  cityId?: number | null,
+  cityIdMap?: Record<number, string>
+): string {
+  const slug = resolveCitySlug({ cityId, cityIdMap });
+  return KNOWN_CITIES[slug]?.name || slug.charAt(0).toUpperCase() + slug.slice(1);
+}
 
 /**
  * Get a city by slug (from database with fallback to known cities)
@@ -233,13 +268,13 @@ export function getCityMetadata(city: City, section?: string) {
 
   if (!section) {
     return {
-      title: `${cityName} Startup Map — Startups, Tech Companies & Jobs in ${cityName}`,
+      title: `${cityName} Tech Ecosystem — Startups, Companies & Jobs | ${SITE.name}`,
       description: `Explore startups, technology companies, founders, jobs, events and emerging businesses across ${cityName}, ${stateName}.`,
       alternates: {
         canonical: `${SITE.url}/${city.slug}`,
       },
       openGraph: {
-        title: `${cityName} Startup Map — Startups & Ecosystem`,
+        title: `${cityName} Tech Ecosystem — ${SITE.name}`,
         description: `Discover startups, tech companies, founders and jobs in ${cityName}, ${stateName}.`,
         url: `${SITE.url}/${city.slug}`,
       },
@@ -248,35 +283,35 @@ export function getCityMetadata(city: City, section?: string) {
 
   const titles: Record<string, { title: string; desc: string; path: string }> = {
     startups: {
-      title: `Startups & Tech Companies in ${cityName} | ${cityName} Startup Map`,
-      desc: `Browse verified startups, SaaS companies, AI ventures and tech businesses in ${cityName}, ${stateName}.`,
+      title: `Startups & Tech Companies in ${cityName} | ${SITE.name}`,
+      desc: `Browse startups, IT companies, SaaS ventures and ecosystem organisations in ${cityName}, ${stateName}.`,
       path: `/${city.slug}/startups`,
     },
     jobs: {
-      title: `Startup Jobs in ${cityName} | ${cityName} Startup Map`,
-      desc: `Find verified startup jobs, engineering, product, and tech roles in ${cityName}, ${stateName}.`,
+      title: `Tech & Startup Jobs in ${cityName} | ${SITE.name}`,
+      desc: `Find active startup jobs, engineering, product, and tech roles in ${cityName}, ${stateName}.`,
       path: `/${city.slug}/jobs`,
     },
     events: {
-      title: `Startup & Tech Events in ${cityName} | ${cityName} Startup Map`,
+      title: `Startup & Tech Events in ${cityName} | ${SITE.name}`,
       desc: `Discover upcoming hackathons, meetups, pitch days and conferences in ${cityName}, ${stateName}.`,
       path: `/${city.slug}/events`,
     },
     founders: {
-      title: `Startup Founders in ${cityName} | ${cityName} Startup Map`,
-      desc: `Meet the entrepreneurs, innovators, and leaders building high-growth startups in ${cityName}, ${stateName}.`,
+      title: `Startup Founders in ${cityName} | ${SITE.name}`,
+      desc: `Meet the entrepreneurs, innovators, and leaders building technology companies in ${cityName}, ${stateName}.`,
       path: `/${city.slug}/founders`,
     },
     hiring: {
-      title: `Startups Hiring in ${cityName} | ${cityName} Startup Map`,
-      desc: `Explore top startups actively hiring talent across engineering, sales, and design in ${cityName}, ${stateName}.`,
+      title: `Companies Hiring in ${cityName} | ${SITE.name}`,
+      desc: `Explore startups and technology companies actively hiring across engineering, sales, and design in ${cityName}, ${stateName}.`,
       path: `/${city.slug}/hiring`,
     },
   };
 
   const meta = titles[section] || {
-    title: `${cityName} Startup Map`,
-    desc: `Explore the startup ecosystem in ${cityName}, ${stateName}.`,
+    title: `${cityName} — ${SITE.name}`,
+    desc: `Explore the technology and startup ecosystem in ${cityName}, ${stateName}.`,
     path: `/${city.slug}`,
   };
 

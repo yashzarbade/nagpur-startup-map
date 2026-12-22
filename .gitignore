@@ -55,3 +55,6 @@ __pycache__/
 *.session
 *.session-journal
 scripts/job_automation/config/telegram_state.json
+
+# private ad uploads (payment screenshots & creatives)
+private_uploads/

@@ -15,8 +15,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!city) return { title: "City Not Found" };
 
   const areaName = areaSlug.replace(/-/g, " ");
-  const title = `Startups & Tech Companies in ${areaName}, ${city.name} | ${city.name} Startup Map`;
-  const description = `Browse verified technology companies, IT offices, and startups located in ${areaName}, ${city.name}, ${city.state}.`;
+  const title = `Startups & Tech Companies in ${areaName}, ${city.name} | ${SITE.name}`;
+  const description = `Browse technology companies, IT offices, and startups located in ${areaName}, ${city.name}, ${city.state}.`;
 
   return {
     title,

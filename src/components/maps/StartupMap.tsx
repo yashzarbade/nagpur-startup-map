@@ -145,6 +145,7 @@ export default function StartupMap({
   const [selectedSector, setSelectedSector] = React.useState<string>("All");
   const [selectedArea, setSelectedArea] = React.useState<string>(`All ${cityName}`);
   const [activeCompany, setActiveCompany] = React.useState<any | null>(null);
+  const mapLoadedRef = React.useRef(false);
   const [mapLoaded, setMapLoaded] = React.useState(false);
   const [mapError, setMapError] = React.useState<string | null>(null);
   const [mapTimedOut, setMapTimedOut] = React.useState(false);
@@ -229,9 +230,9 @@ export default function StartupMap({
 
     if (mapInstanceRef.current || !mapContainerRef.current) return;
 
-    // Set loading timeout
+    // Set loading timeout using ref to avoid stale closure
     const timeoutId = setTimeout(() => {
-      if (!mapLoaded) {
+      if (!mapLoadedRef.current) {
         setMapTimedOut(true);
         setMapError("Map took too long to load. View companies in the list below.");
       }
@@ -466,14 +467,23 @@ export default function StartupMap({
           });
         });
 
+        mapLoadedRef.current = true;
         setMapLoaded(true);
       });
 
+      let tileErrorCount = 0;
       map.on("error", (e) => {
-        // If map fails with style/token error
-        if (e?.error?.message?.includes("Forbidden") || e?.error?.message?.includes("Unauthorized")) {
+        const msg = e?.error?.message || "";
+        if (msg.includes("Forbidden") || msg.includes("Unauthorized") || msg.includes("access token")) {
           clearTimeout(timeoutId);
           setMapError("Mapbox access token is invalid or unauthorized.");
+          return;
+        }
+        // Gracefully fall back if tile/style services fail repeatedly
+        tileErrorCount += 1;
+        if (!mapLoadedRef.current && tileErrorCount >= 2) {
+          clearTimeout(timeoutId);
+          setMapError("Map tiles failed to load. You can still browse all companies in the directory.");
         }
       });
     } catch (err: any) {

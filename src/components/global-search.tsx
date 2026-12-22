@@ -19,13 +19,18 @@ export function GlobalSearch() {
   // Detect current city from pathname
   const currentCitySlug = React.useMemo(() => {
     const parts = pathname.split("/").filter(Boolean);
-    if (parts[0] && ["nagpur", "indore"].includes(parts[0].toLowerCase())) {
+    if (parts[0] && ["nagpur", "indore", "bhopal"].includes(parts[0].toLowerCase())) {
       return parts[0].toLowerCase();
     }
     return "nagpur";
   }, [pathname]);
 
-  const currentCityName = currentCitySlug === "indore" ? "Indore" : "Nagpur";
+  const currentCityName =
+    currentCitySlug === "indore"
+      ? "Indore"
+      : currentCitySlug === "bhopal"
+      ? "Bhopal"
+      : "Nagpur";
 
   const cityCompanies = React.useMemo(() => getCompaniesForCity(currentCitySlug), [currentCitySlug]);
   const cityJobs = React.useMemo(() => getJobsForCity(currentCitySlug), [currentCitySlug]);
@@ -272,7 +277,7 @@ export function GlobalSearch() {
                 <span>•</span>
                 <span>ESC to close</span>
               </div>
-              <div className="font-semibold text-primary">{currentCityName} Startup Map</div>
+              <div className="font-semibold text-primary">Central India Tech • {currentCityName}</div>
             </div>
           </div>
         </div>

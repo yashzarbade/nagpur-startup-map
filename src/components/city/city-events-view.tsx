@@ -51,7 +51,7 @@ export async function CityEventsView({ city }: CityEventsViewProps) {
       {eventsList.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {eventsList.map((event) => (
-            <EventCard key={event.id} {...event} />
+            <EventCard key={event.id} {...event} citySlug={citySlug} />
           ))}
         </div>
       ) : (

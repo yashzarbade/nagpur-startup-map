@@ -1,28 +1,26 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import {
-  Briefcase,
   MapPin,
-  Calendar,
-  DollarSign,
-  ExternalLink,
   Building2,
   Clock,
-  ArrowRight,
   AlertCircle,
   CheckCircle2,
+  Calendar,
+  Flag,
 } from "lucide-react";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { JobApplyBox } from "@/components/jobs/job-apply-box";
 import { SITE } from "@/lib/constants";
-import { formatDate } from "@/lib/utils";
-import { getCityBySlug, getAllCities } from "@/lib/cities";
+import { formatDate, formatSalary, isValidHttpUrl } from "@/lib/utils";
+import { getCityBySlug, getAllCities, getCitySlugMap, resolveCitySlug } from "@/lib/cities";
 import {
   getJobBySlugWithStatus,
   getRelatedJobs,
-  getActiveJobsByCompany,
 } from "@/lib/queries/jobs";
+import { getJobLifecycleReason, isJobEffectivelyExpired } from "@/lib/jobs-policy";
+import { generateJobPostingSchema } from "@/lib/seo/job-posting";
 import { getJobsForCity } from "@/lib/data";
 
 type Props = {
@@ -54,13 +52,31 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const job = await getJobBySlugWithStatus(slug);
   if (!job) return { title: "Job Not Found" };
 
-  const cityName = city.name;
-  const canonicalUrl = `${SITE.url}/${city.slug}/job/${slug}`;
+  const citySlugMap = await getCitySlugMap();
+  const actualCitySlug = resolveCitySlug({
+    cityId: (job as any).cityId,
+    cityIdMap: citySlugMap,
+    locationHint: job.location,
+  });
+  const actualCity = actualCitySlug === city.slug ? city : (await getCityBySlug(actualCitySlug)) || city;
+  const cityName = actualCity.name;
+  const canonicalUrl = `${SITE.url}/${actualCitySlug}/job/${slug}`;
+  const isExpired = isJobEffectivelyExpired({
+    status: job.status,
+    expiresAt: job.expiresAt,
+    postedAt: job.postedAt,
+    lastSeenAt: (job as any).lastSeenAt,
+    isWalkin: (job as any).isWalkin,
+    walkinDate: (job as any).walkinDate,
+  });
 
   return {
-    title: `${job.title} at ${job.companyName} — ${cityName} Jobs | ${cityName} Startup Map`,
-    description: `Apply for ${job.title} at ${job.companyName} in ${job.location || cityName}. Explore requirements, compensation, and startup careers in ${cityName}.`,
+    title: `${job.title} at ${job.companyName} — ${cityName} Jobs | ${SITE.name}`,
+    description: isExpired
+      ? `This ${job.title} listing at ${job.companyName} in ${cityName} is no longer active. Browse current openings on ${SITE.name}.`
+      : `Apply for ${job.title} at ${job.companyName} in ${job.location || cityName}. Explore requirements, compensation, and tech careers in ${cityName}.`,
     alternates: { canonical: canonicalUrl },
+    ...(isExpired ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title: `${job.title} at ${job.companyName} — ${cityName}`,
       description: `Job opening at ${job.companyName} in ${job.location || cityName}.`,
@@ -74,68 +90,110 @@ export default async function CityJobPage({ params }: Props) {
   const city = await getCityBySlug(citySlug);
   if (!city) notFound();
 
-  const job = await getJobBySlugWithStatus(slug);
+  const [job, citySlugMap] = await Promise.all([
+    getJobBySlugWithStatus(slug),
+    getCitySlugMap(),
+  ]);
   if (!job) notFound();
 
-  const cityName = city.name;
-  const isExpired = job.status !== "ACTIVE";
+  // Enforce canonical city URL: derive job city strictly from the job record (not company HQ)
+  const actualJobCitySlug = resolveCitySlug({
+    cityId: (job as any).cityId,
+    cityIdMap: citySlugMap,
+    locationHint: job.location,
+  });
+  if (actualJobCitySlug && actualJobCitySlug !== city.slug) {
+    permanentRedirect(`/${actualJobCitySlug}/job/${slug}`);
+  }
 
-  const [relatedJobs, activeCompanyJobs] = await Promise.all([
-    getRelatedJobs(job.id, job.companyId, 4, city.id),
-    getActiveJobsByCompany(job.companyId),
-  ]);
+  // Company profile link derives from the company's own city record
+  const companyCitySlug = resolveCitySlug({
+    cityId: (job as any).companyCityId ?? (job as any).cityId,
+    cityIdMap: citySlugMap,
+    locationHint: job.companyLocation || job.location,
+  });
+
+  const cityName = city.name;
+  const lifecycleReason = getJobLifecycleReason({
+    status: job.status,
+    expiresAt: job.expiresAt,
+    postedAt: job.postedAt,
+    lastSeenAt: (job as any).lastSeenAt,
+    isWalkin: (job as any).isWalkin,
+    walkinDate: (job as any).walkinDate,
+  });
+  const isExpired = lifecycleReason !== "active";
+
+  const hasValidApplicationUrl = isValidHttpUrl(job.applicationUrl);
+  const salaryLabel = formatSalary(job.salaryMin, job.salaryMax, job.currency || "INR", {
+    employmentType: job.employmentType,
+  });
+
+  const relatedJobs = await getRelatedJobs(job.id, job.companyId, 4, city.id);
 
   const skillsList = job.skills
     ? job.skills.split(",").map((s) => s.trim()).filter(Boolean)
     : [];
 
-  // Schema.org JobPosting Structured Data
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "JobPosting",
+  // Canonical Schema.org JobPosting JSON-LD (returns null when expired or stale)
+  const jobPostingSchema = generateJobPostingSchema({
     title: job.title,
     description: job.description,
-    datePosted: job.postedAt ? new Date(job.postedAt).toISOString() : undefined,
-    validThrough: job.expiresAt ? new Date(job.expiresAt).toISOString() : undefined,
+    postedAt: job.postedAt,
+    expiresAt: job.expiresAt,
+    lastSeenAt: (job as any).lastSeenAt,
     employmentType: job.employmentType,
-    hiringOrganization: {
-      "@type": "Organization",
-      name: job.companyName,
-      logo: job.companyLogo,
-    },
-    jobLocation: {
-      "@type": "Place",
-      address: {
-        "@type": "PostalAddress",
-        addressLocality: cityName,
-        addressRegion: city.state,
-        addressCountry: "IN",
-      },
-    },
-    ...(job.salaryMin && job.salaryMax
-      ? {
-          baseSalary: {
-            "@type": "MonetaryAmount",
-            currency: job.currency || "INR",
-            value: {
-              "@type": "QuantitativeValue",
-              minValue: job.salaryMin,
-              maxValue: job.salaryMax,
-              unitText: "YEAR",
-            },
-          },
-        }
-      : {}),
+    remoteType: job.remoteType,
+    companyName: job.companyName,
+    companyWebsite: (job as any).companyWebsite,
+    companyLogo: job.companyLogo,
+    location: job.location,
+    cityName,
+    stateName: city.state,
+    salaryMin: job.salaryMin,
+    salaryMax: job.salaryMax,
+    currency: job.currency,
+    status: job.status,
+    isWalkin: (job as any).isWalkin,
+    walkinDate: (job as any).walkinDate,
+    walkinVenue: (job as any).walkinVenue,
+  });
+
+  const canonicalUrl = `${SITE.url}/${city.slug}/job/${slug}`;
+  const breadcrumbSchema = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: SITE.url },
+      { "@type": "ListItem", position: 2, name: cityName, item: `${SITE.url}/${city.slug}` },
+      { "@type": "ListItem", position: 3, name: "Jobs", item: `${SITE.url}/${city.slug}/jobs` },
+      { "@type": "ListItem", position: 4, name: job.title, item: canonicalUrl },
+    ],
   };
+
+  const jsonLdPayload = jobPostingSchema ? [jobPostingSchema, breadcrumbSchema] : [breadcrumbSchema];
+
+  const expiryMessage = (() => {
+    switch (lifecycleReason) {
+      case "deadline_passed":
+        return "The application deadline for this role has passed. It is kept here for historical reference.";
+      case "walkin_passed":
+        return "This walk-in interview date has already passed. Explore upcoming openings below.";
+      case "stale_unconfirmed":
+        return "This listing has not been recently reconfirmed by the employer and has been removed from active job listings.";
+      default:
+        return "This position is no longer active. Explore alternative openings below.";
+    }
+  })();
+
+  const lastVerifiedDate = (job as any).lastSeenAt || (job as any).updatedAt || null;
 
   return (
     <>
-      {!isExpired && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
-      )}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdPayload).replace(/</g, "\\u003c") }}
+      />
 
       <div className="container-page py-8">
         <Breadcrumbs
@@ -146,14 +204,14 @@ export default async function CityJobPage({ params }: Props) {
           ]}
         />
 
-        {/* Expired Job Notice Banner */}
+        {/* Expired / Unconfirmed Job Notice Banner */}
         {isExpired && (
           <div className="my-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 text-amber-900 dark:text-amber-200 shadow-xs flex items-start gap-3">
             <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div>
               <h3 className="font-bold text-base">This job is no longer active.</h3>
               <p className="text-sm mt-1 text-amber-800/90 dark:text-amber-300/90">
-                This position has closed or was expired during the latest synchronization. Explore alternative openings below.
+                {expiryMessage}
               </p>
             </div>
           </div>
@@ -183,7 +241,7 @@ export default async function CityJobPage({ params }: Props) {
                   </h1>
                   <div className="mt-1">
                     <Link
-                      href={`/${city.slug}/company/${job.companySlug}`}
+                      href={`/${companyCitySlug}/company/${job.companySlug}`}
                       className="text-base font-semibold text-primary hover:underline"
                     >
                       {job.companyName}
@@ -197,10 +255,10 @@ export default async function CityJobPage({ params }: Props) {
                     </span>
                     <span>•</span>
                     <span className="font-semibold text-foreground">
-                      {job.remoteType}
+                      {job.remoteType?.replace("_", " ")}
                     </span>
                     <span>•</span>
-                    <span>{job.employmentType}</span>
+                    <span>{job.employmentType?.replace("_", " ")}</span>
                     {job.postedAt && (
                       <>
                         <span>•</span>
@@ -220,17 +278,24 @@ export default async function CityJobPage({ params }: Props) {
                   jobId={job.id}
                   jobTitle={job.title}
                   companyName={job.companyName}
-                  applicationUrl={job.applicationUrl}
+                  applicationUrl={hasValidApplicationUrl ? job.applicationUrl : null}
                   isExpired={isExpired}
                 />
 
+                {!isExpired && job.applicationUrl && !hasValidApplicationUrl && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    The external application link for this listing has been flagged for admin review.
+                  </p>
+                )}
+
                 <div>
                   <Link
-                    href={`/${city.slug}/company/${job.companySlug}`}
+                    href={`/${companyCitySlug}/company/${job.companySlug}`}
                     className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-primary transition-colors"
                   >
                     <Building2 className="h-3.5 w-3.5" />
-                    <span>View all openings and profile for {job.companyName} →</span>
+                    <span>View company profile for {job.companyName} →</span>
                   </Link>
                 </div>
               </div>
@@ -270,24 +335,31 @@ export default async function CityJobPage({ params }: Props) {
                   More Open Roles in {cityName}
                 </h2>
                 <div className="space-y-3">
-                  {relatedJobs.map((rj) => (
-                    <Link
-                      key={rj.id}
-                      href={`/${city.slug}/job/${rj.slug}`}
-                      className="block p-4 rounded-xl border bg-muted/20 hover:bg-muted/40 transition-colors"
-                    >
-                      <div className="font-bold text-sm sm:text-base text-foreground">
-                        {rj.title}
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
-                        <span className="font-medium text-primary">
-                          {rj.companyName}
-                        </span>
-                        <span>•</span>
-                        <span>{rj.location || cityName}</span>
-                      </div>
-                    </Link>
-                  ))}
+                  {relatedJobs.map((rj: any) => {
+                    const rjCitySlug = resolveCitySlug({
+                      cityId: rj.cityId ?? city.id,
+                      cityIdMap: citySlugMap,
+                      locationHint: rj.location,
+                    });
+                    return (
+                      <Link
+                        key={rj.id}
+                        href={`/${rjCitySlug}/job/${rj.slug}`}
+                        className="block p-4 rounded-xl border bg-muted/20 hover:bg-muted/40 transition-colors"
+                      >
+                        <div className="font-bold text-sm sm:text-base text-foreground">
+                          {rj.title}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                          <span className="font-medium text-primary">
+                            {rj.companyName}
+                          </span>
+                          <span>•</span>
+                          <span>{rj.location || cityName}</span>
+                        </div>
+                      </Link>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -302,6 +374,43 @@ export default async function CityJobPage({ params }: Props) {
 
               <div className="space-y-3 divide-y divide-border/60 text-sm">
                 <div className="flex justify-between items-center pt-2">
+                  <span className="text-muted-foreground">Status</span>
+                  <span
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      isExpired
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-emerald-600 dark:text-emerald-400"
+                    }`}
+                  >
+                    {isExpired ? (
+                      <>
+                        <AlertCircle className="h-3.5 w-3.5" /> Closed / Stale
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Active
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex justify-between items-center pt-3">
+                  <span className="text-muted-foreground">Work Location</span>
+                  <span className="font-semibold text-foreground text-right">
+                    {job.location || cityName}
+                  </span>
+                </div>
+
+                {job.companyLocation && job.companyLocation !== job.location && (
+                  <div className="flex justify-between items-center pt-3">
+                    <span className="text-muted-foreground">Company Office</span>
+                    <span className="font-medium text-foreground text-right text-xs">
+                      {job.companyLocation}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center pt-3">
                   <span className="text-muted-foreground">Department</span>
                   <span className="font-semibold text-foreground">
                     {job.department || "Engineering"}
@@ -312,7 +421,7 @@ export default async function CityJobPage({ params }: Props) {
                   <span className="text-muted-foreground">Experience</span>
                   <span className="font-semibold text-foreground">
                     {job.experienceMin !== null && job.experienceMin !== undefined
-                      ? `${job.experienceMin}+ years`
+                      ? `${job.experienceMin}${job.experienceMax ? `–${job.experienceMax}` : "+"} years`
                       : "Not specified"}
                   </span>
                 </div>
@@ -320,25 +429,67 @@ export default async function CityJobPage({ params }: Props) {
                 <div className="flex justify-between items-center pt-3">
                   <span className="text-muted-foreground">Workplace</span>
                   <span className="font-semibold text-foreground">
-                    {job.remoteType}
+                    {job.remoteType?.replace("_", " ")}
                   </span>
                 </div>
 
                 <div className="flex justify-between items-center pt-3">
                   <span className="text-muted-foreground">Job Type</span>
                   <span className="font-semibold text-foreground">
-                    {job.employmentType}
+                    {job.employmentType?.replace("_", " ")}
                   </span>
                 </div>
 
-                {job.salaryMin && job.salaryMax && (
+                <div className="flex justify-between items-center pt-3">
+                  <span className="text-muted-foreground">Compensation</span>
+                  <span
+                    className={`font-semibold text-right ${
+                      salaryLabel === "Not Disclosed"
+                        ? "text-muted-foreground"
+                        : "text-emerald-600 dark:text-emerald-400"
+                    }`}
+                  >
+                    {salaryLabel}
+                  </span>
+                </div>
+
+                {job.postedAt && (
                   <div className="flex justify-between items-center pt-3">
-                    <span className="text-muted-foreground">Compensation</span>
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                      ₹{(job.salaryMin / 100000).toFixed(1)} - ₹{(job.salaryMax / 100000).toFixed(1)} LPA
+                    <span className="text-muted-foreground">Posted On</span>
+                    <span className="font-medium text-foreground text-right text-xs">
+                      {formatDate(job.postedAt)}
                     </span>
                   </div>
                 )}
+
+                {lastVerifiedDate && (
+                  <div className="flex justify-between items-center pt-3">
+                    <span className="text-muted-foreground">Last Verified</span>
+                    <span className="font-medium text-foreground text-right text-xs">
+                      {formatDate(lastVerifiedDate)}
+                    </span>
+                  </div>
+                )}
+
+                {job.expiresAt && (
+                  <div className="flex justify-between items-center pt-3">
+                    <span className="text-muted-foreground flex items-center gap-1">
+                      <Calendar className="h-3 w-3" /> Deadline
+                    </span>
+                    <span className="font-medium text-foreground text-right text-xs">
+                      {formatDate(job.expiresAt)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t">
+                <Link
+                  href={`/contact?subject=data&listing=${encodeURIComponent(`Job: ${job.title} (${job.companyName})`)}`}
+                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+                >
+                  <Flag className="h-3.5 w-3.5" /> Report expired or inaccurate listing
+                </Link>
               </div>
             </div>
           </div>

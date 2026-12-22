@@ -1,7 +1,11 @@
 import { db } from "@/db";
 import { companies, companyTags, founders, jobs } from "@/db/schema";
-import { eq, and, ilike, desc, asc, sql, count, gte, lte, inArray } from "drizzle-orm";
+import { eq, and, ilike, desc, asc, sql, count, inArray } from "drizzle-orm";
 import { ITEMS_PER_PAGE } from "@/lib/constants";
+import { sanitizeSearchQuery } from "@/lib/utils";
+import { getActiveJobCondition } from "@/lib/jobs-policy";
+import { getRawTypesForCanonicalCategory, normalizeCompanyCategory } from "@/lib/company-taxonomy";
+import { resolveCitySlug } from "@/lib/cities";
 import {
   COMPANIES_DATA,
   INDORE_COMPANIES_DATA,
@@ -10,23 +14,26 @@ import {
   getFoundersForCity,
   getJobsForCity,
 } from "@/lib/data";
-import type { StartupFilters, CompanyCard, MapMarker } from "@/types";
+import type { StartupFilters, MapMarker } from "@/types";
 
 /**
  * Get companies with filters, search, sorting, and pagination
  */
-export async function getCompanies(filters: StartupFilters = {}) {
+export async function getCompanies(filters: StartupFilters & { companyType?: string } = {}) {
   const {
-    search,
+    search: rawSearch,
     sector,
     area,
     hiring,
     stage,
     teamSize,
     cityId,
+    companyType,
     sort = "newest",
     page = 1,
   } = filters;
+
+  const search = sanitizeSearchQuery(rawSearch);
 
   if (process.env.DATABASE_URL) {
     try {
@@ -39,8 +46,21 @@ export async function getCompanies(filters: StartupFilters = {}) {
       }
 
       if (search) {
+        const pattern = `%${search}%`;
         conditions.push(
-          sql`(${companies.name} ILIKE ${"%" + search + "%"} OR ${companies.descriptionShort} ILIKE ${"%" + search + "%"})`
+          sql`(
+            ${companies.name} ILIKE ${pattern}
+            OR ${companies.descriptionShort} ILIKE ${pattern}
+            OR ${companies.descriptionLong} ILIKE ${pattern}
+            OR ${companies.sector} ILIKE ${pattern}
+            OR ${companies.locationName} ILIKE ${pattern}
+            OR ${companies.companyType} ILIKE ${pattern}
+            OR EXISTS (
+              SELECT 1 FROM ${companyTags}
+              WHERE ${companyTags.companyId} = ${companies.id}
+                AND ${companyTags.tag} ILIKE ${pattern}
+            )
+          )`
         );
       }
       if (sector) {
@@ -57,6 +77,20 @@ export async function getCompanies(filters: StartupFilters = {}) {
       }
       if (teamSize) {
         conditions.push(eq(companies.teamSize, teamSize));
+      }
+      if (companyType) {
+        const rawTypes = getRawTypesForCanonicalCategory(companyType);
+        if (companyType === "Government/Ecosystem Organisation") {
+          conditions.push(
+            sql`(${inArray(companies.companyType, rawTypes)} OR ${companies.name} ILIKE '%STPI%' OR ${companies.name} ILIKE '%MAP_IT%' OR ${companies.name} ILIKE '%Startup Centre%')`
+          );
+        } else if (companyType === "Incubator/Accelerator") {
+          conditions.push(
+            sql`(${inArray(companies.companyType, rawTypes)} OR ${companies.name} ILIKE '%AIC-%' OR ${companies.name} ILIKE '%B-Nest%' OR ${companies.name} ILIKE '%Incubator%' OR ${companies.name} ILIKE '%Accelerator%')`
+          );
+        } else {
+          conditions.push(inArray(companies.companyType, rawTypes));
+        }
       }
 
       const where = and(...conditions);
@@ -101,14 +135,18 @@ export async function getCompanies(filters: StartupFilters = {}) {
   }
 
   // Static Fallback
-  let list = cityId === 3 ? INDORE_COMPANIES_DATA : cityId === 1 ? COMPANIES_DATA : getAllCompanies();
+  let list = cityId
+    ? getCompaniesForCity(resolveCitySlug({ cityId }))
+    : getAllCompanies();
   if (search) {
     const q = search.toLowerCase();
     list = list.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
-        c.descriptionShort.toLowerCase().includes(q) ||
-        c.tags.some((t) => t.toLowerCase().includes(q))
+        (c.descriptionShort || "").toLowerCase().includes(q) ||
+        (c.sector || "").toLowerCase().includes(q) ||
+        (c.locationName || "").toLowerCase().includes(q) ||
+        (c.tags || []).some((t) => t.toLowerCase().includes(q))
     );
   }
   if (sector) {
@@ -125,6 +163,9 @@ export async function getCompanies(filters: StartupFilters = {}) {
   }
   if (teamSize) {
     list = list.filter((c) => c.teamSize === teamSize);
+  }
+  if (companyType) {
+    list = list.filter((c) => normalizeCompanyCategory((c as any).companyType, c.name) === companyType);
   }
 
   const offset = (page - 1) * ITEMS_PER_PAGE;
@@ -161,7 +202,7 @@ export async function getCompanyBySlug(slug: string, cityId?: number) {
           db
             .select()
             .from(jobs)
-            .where(and(eq(jobs.companyId, company.id), eq(jobs.status, "ACTIVE")))
+            .where(and(eq(jobs.companyId, company.id), getActiveJobCondition()))
             .orderBy(desc(jobs.postedAt)),
           db.select().from(companyTags).where(eq(companyTags.companyId, company.id)),
         ]);
@@ -183,7 +224,7 @@ export async function getCompanyBySlug(slug: string, cityId?: number) {
   const found = all.find((c) => c.slug === slug);
   if (!found) return null;
 
-  const citySlug = cityId === 3 || found.locationName.includes("Indore") || found.locationName.includes("Pithampur") ? "indore" : "nagpur";
+  const citySlug = resolveCitySlug({ cityId, locationHint: found.locationName });
   const cityFounders = getFoundersForCity(citySlug).filter((f) => f.companySlug === slug);
   const cityJobs = getJobsForCity(citySlug).filter((j) => j.companySlug === slug);
 
@@ -238,7 +279,7 @@ export async function getCompaniesBySector(sectorSlug: string, page = 1, cityId?
     try {
       const conditions = [
         eq(companies.verificationStatus, "VERIFIED"),
-        sql`LOWER(REPLACE(${companies.sector}, ' ', '-')) = ${sectorSlug.toLowerCase()} OR LOWER(${companies.sector}) = ${sectorName.toLowerCase()}`
+        sql`(LOWER(REPLACE(${companies.sector}, ' ', '-')) = ${sectorSlug.toLowerCase()} OR LOWER(${companies.sector}) = ${sectorName.toLowerCase()})`
       ];
       if (cityId) {
         conditions.push(eq(companies.cityId, cityId));
@@ -303,7 +344,7 @@ export async function getCompaniesByArea(areaSlug: string, page = 1, cityId?: nu
     try {
       const conditions = [
         eq(companies.verificationStatus, "VERIFIED"),
-        sql`LOWER(REPLACE(${companies.locationName}, ' ', '-')) = ${areaSlug.toLowerCase()} OR LOWER(${companies.locationName}) = ${areaName.toLowerCase()}`
+        sql`(LOWER(REPLACE(${companies.locationName}, ' ', '-')) = ${areaSlug.toLowerCase()} OR LOWER(${companies.locationName}) = ${areaName.toLowerCase()})`
       ];
       if (cityId) {
         conditions.push(eq(companies.cityId, cityId));

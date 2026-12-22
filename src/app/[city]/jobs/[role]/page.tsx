@@ -51,11 +51,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalUrl = `${SITE.url}/${city.slug}/jobs/${roleSlug}`;
 
   return {
-    title: `${roleLabel} Jobs in ${cityName} | ${cityName} Startup Map`,
-    description: `Discover verified ${roleLabel} openings, salary insights, and startup careers in ${cityName}, ${city.state}.`,
+    title: `${roleLabel} Jobs in ${cityName} | ${SITE.name}`,
+    description: `Discover active ${roleLabel} openings, salary insights, and tech careers in ${cityName}, ${city.state}.`,
     alternates: { canonical: canonicalUrl },
     openGraph: {
-      title: `${roleLabel} Jobs in ${cityName}`,
+      title: `${roleLabel} Jobs in ${cityName} | ${SITE.name}`,
       description: `Explore ${roleLabel} roles in ${cityName}.`,
       url: canonicalUrl,
     },
@@ -110,8 +110,8 @@ export default async function CityRoleJobsPage({ params }: Props) {
 
       {result.jobs.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {result.jobs.map((job) => (
-            <JobCard key={job.id} {...job} />
+          {result.jobs.map((job: any) => (
+            <JobCard key={job.id} {...job} citySlug={city.slug} />
           ))}
         </div>
       ) : (

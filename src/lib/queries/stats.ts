@@ -1,6 +1,7 @@
 import { db } from "@/db";
 import { companies, jobs, founders, events } from "@/db/schema";
 import { eq, and, count, gte, sql } from "drizzle-orm";
+import { getActiveJobCondition } from "@/lib/jobs-policy";
 import type { EcosystemStats } from "@/types";
 
 /**
@@ -8,7 +9,7 @@ import type { EcosystemStats } from "@/types";
  */
 export async function getEcosystemStats(cityId?: number): Promise<EcosystemStats> {
   const companyConditions = [eq(companies.verificationStatus, "VERIFIED")];
-  const jobConditions = [eq(jobs.status, "ACTIVE")];
+  const jobConditions = [getActiveJobCondition()];
   const founderConditions: any[] = [];
   const eventConditions = [
     eq(events.status, "UPCOMING"),

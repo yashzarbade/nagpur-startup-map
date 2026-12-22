@@ -14,6 +14,7 @@ import {
   adminActions,
   jobApplications,
   jobAlerts,
+  adRequests,
 } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { eq, and, desc } from "drizzle-orm";
@@ -1316,4 +1317,119 @@ export async function updateApplicationStatusAction(
     return { error: err.message || "Failed to update application status." };
   }
 }
+
+// ─── Ad Request Review Actions ───────────────────────────────────────────────
+
+/**
+ * Approve and activate an ad request after owner verifies UPI payment.
+ * Activates duration starting NOW, expiring in planDays.
+ */
+export async function approveAdRequestAction(requestId: string, adminNotes?: string) {
+  const { user: adminUser } = await requireAdmin();
+
+  try {
+    const [ad] = await db
+      .select()
+      .from(adRequests)
+      .where(eq(adRequests.requestId, requestId))
+      .limit(1);
+
+    if (!ad) {
+      return { error: "Ad request not found" };
+    }
+
+    const now = new Date();
+    const expires = new Date(now.getTime() + ad.planDays * 24 * 60 * 60 * 1000);
+
+    const [updated] = await db
+      .update(adRequests)
+      .set({
+        status: "ACTIVE",
+        activatedAt: now,
+        expiresAt: expires,
+        reviewedAt: now,
+        reviewedBy: adminUser.email || adminUser.id,
+        adminNotes: adminNotes || ad.adminNotes || "Payment verified and approved by owner",
+        updatedAt: now,
+      })
+      .where(eq(adRequests.requestId, requestId))
+      .returning();
+
+    revalidatePath("/admin");
+    revalidatePath("/advertise");
+    revalidatePath("/startups");
+    revalidatePath("/indore");
+    revalidatePath("/nagpur");
+    revalidatePath("/bhopal");
+
+    return { success: true, ad: updated };
+  } catch (err: any) {
+    console.error("[admin] Error approving ad request:", err);
+    return { error: err.message || "Failed to approve ad request" };
+  }
+}
+
+/**
+ * Reject an ad request (e.g. invalid payment, spam, or unacceptable creative).
+ */
+export async function rejectAdRequestAction(requestId: string, reason: string) {
+  const { user: adminUser } = await requireAdmin();
+
+  try {
+    const [ad] = await db
+      .select()
+      .from(adRequests)
+      .where(eq(adRequests.requestId, requestId))
+      .limit(1);
+
+    if (!ad) {
+      return { error: "Ad request not found" };
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(adRequests)
+      .set({
+        status: "REJECTED",
+        rejectionReason: reason,
+        reviewedAt: now,
+        reviewedBy: adminUser.email || adminUser.id,
+        updatedAt: now,
+      })
+      .where(eq(adRequests.requestId, requestId))
+      .returning();
+
+    revalidatePath("/admin");
+    return { success: true, ad: updated };
+  } catch (err: any) {
+    console.error("[admin] Error rejecting ad request:", err);
+    return { error: err.message || "Failed to reject ad request" };
+  }
+}
+
+/**
+ * Manually expire an ad request.
+ */
+export async function expireAdRequestAction(requestId: string) {
+  await requireAdmin();
+
+  try {
+    const now = new Date();
+    const [updated] = await db
+      .update(adRequests)
+      .set({
+        status: "EXPIRED",
+        updatedAt: now,
+      })
+      .where(eq(adRequests.requestId, requestId))
+      .returning();
+
+    revalidatePath("/admin");
+    revalidatePath("/advertise");
+    return { success: true, ad: updated };
+  } catch (err: any) {
+    return { error: err.message || "Failed to expire ad request" };
+  }
+}
+
 

@@ -11,7 +11,7 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { SECTORS } from "@/lib/constants";
+import { SECTORS, SITE } from "@/lib/constants";
 import { CompanyCard } from "@/components/company-card";
 import { JobCard } from "@/components/job-card";
 import { EventCard } from "@/components/event-card";
@@ -72,20 +72,28 @@ export async function CityOverview({ city }: CityOverviewProps) {
             </p>
 
             {/* Search bar */}
-            <div className="mt-8 mx-auto max-w-xl">
-              <Link
-                href={`/${citySlug}/startups?search=true`}
-                className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3.5 text-muted-foreground shadow-sm transition-all hover:shadow-md hover:border-primary/30 group"
-              >
-                <Search className="h-5 w-5 transition-colors group-hover:text-primary" />
-                <span className="text-sm">
-                  Search startups, sectors, technologies in {cityName}...
-                </span>
-                <kbd className="ml-auto hidden rounded border bg-muted px-2 py-0.5 text-xs text-muted-foreground sm:inline-block">
-                  Browse All
-                </kbd>
-              </Link>
-            </div>
+            <form
+              action={`/${citySlug}/startups`}
+              method="get"
+              className="mt-8 mx-auto max-w-xl"
+            >
+              <div className="flex items-center gap-2 rounded-xl border bg-card px-4 py-2.5 shadow-sm transition-all focus-within:shadow-md focus-within:border-primary/40">
+                <Search className="h-5 w-5 text-muted-foreground shrink-0" />
+                <input
+                  type="search"
+                  name="search"
+                  placeholder={`Search startups, sectors, technologies in ${cityName}...`}
+                  aria-label={`Search startups and companies in ${cityName}`}
+                  className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground text-foreground"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+                >
+                  Search
+                </button>
+              </div>
+            </form>
 
             {/* Quick stats pills */}
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-sm">
@@ -197,7 +205,7 @@ export async function CityOverview({ city }: CityOverviewProps) {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {hiringCompanies.map((company: any) => (
-                <CompanyCard key={company.id} {...company} />
+                <CompanyCard key={company.id} {...company} citySlug={citySlug} />
               ))}
             </div>
           </div>
@@ -226,8 +234,8 @@ export async function CityOverview({ city }: CityOverviewProps) {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {latestJobs.map((job) => (
-              <JobCard key={job.id} {...job} />
+            {latestJobs.map((job: any) => (
+              <JobCard key={job.id} {...job} citySlug={citySlug} />
             ))}
           </div>
         </section>
@@ -256,6 +264,63 @@ export async function CityOverview({ city }: CityOverviewProps) {
         </div>
       </section>
 
+      {/* ═══════════════ Section 5.5: Data-Backed FAQ (AEO) ═══════════════ */}
+      <section className="container-page py-12 max-w-4xl">
+        <h2 className="text-2xl font-bold tracking-tight mb-2">
+          About the {cityName} Tech Ecosystem
+        </h2>
+        <p className="text-sm text-muted-foreground mb-6">
+          Answers generated directly from currently published {SITE.name} records for {cityName}, {city.state}.
+        </p>
+
+        <div className="space-y-4">
+          <details className="rounded-xl border bg-card p-5 group" open>
+            <summary className="font-semibold text-sm sm:text-base cursor-pointer list-none flex items-center justify-between">
+              How many technology companies and startups are listed in {cityName}?
+            </summary>
+            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+              {SITE.name} currently indexes <strong>{stats.totalCompanies}</strong> technology companies, startups, enterprises, and ecosystem organisations in {cityName}, {city.state}. Of these, <strong>{stats.hiringCompanies}</strong> are marked as actively hiring. Browse the complete list in the{" "}
+              <Link href={`/${citySlug}/startups`} className="text-primary hover:underline">
+                {cityName} company directory
+              </Link>.
+            </p>
+          </details>
+
+          <details className="rounded-xl border bg-card p-5">
+            <summary className="font-semibold text-sm sm:text-base cursor-pointer list-none flex items-center justify-between">
+              Are there active tech jobs or fresher roles available in {cityName}?
+            </summary>
+            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+              There are currently <strong>{stats.totalJobs}</strong> active, recently confirmed job openings in {cityName}. Listings past their application deadline or unconfirmed beyond our 30-day freshness window are automatically hidden from active results. Visit the{" "}
+              <Link href={`/${citySlug}/jobs`} className="text-primary hover:underline">
+                {cityName} jobs board
+              </Link>{" "}
+              or{" "}
+              <Link href={`/walkins/${citySlug}`} className="text-primary hover:underline">
+                walk-in drives
+              </Link>{" "}
+              for current opportunities.
+            </p>
+          </details>
+
+          <details className="rounded-xl border bg-card p-5">
+            <summary className="font-semibold text-sm sm:text-base cursor-pointer list-none flex items-center justify-between">
+              How can founders list or update their {cityName} startup profile?
+            </summary>
+            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
+              Founders can submit a new startup, IT company, or ecosystem organisation for free via{" "}
+              <Link href="/submit" className="text-primary hover:underline">
+                the submission portal
+              </Link>
+              , claim an existing profile from its detail page, or report outdated information via our{" "}
+              <Link href="/contact?subject=data" className="text-primary hover:underline">
+                correction form
+              </Link>. Every listing transparently displays its verification status and source.
+            </p>
+          </details>
+        </div>
+      </section>
+
       {/* ═══════════════ Section 6: CTA ═══════════════ */}
       <section className="container-page py-16">
         <div className="rounded-3xl border bg-gradient-to-r from-primary/10 via-primary/5 to-background p-8 sm:p-12 text-center max-w-4xl mx-auto shadow-xs">
@@ -263,7 +328,7 @@ export async function CityOverview({ city }: CityOverviewProps) {
             Building a startup in {cityName}?
           </h2>
           <p className="text-muted-foreground mt-2 max-w-xl mx-auto text-sm sm:text-base">
-            Get your company, open jobs, and tech events featured on the {cityName} Startup Map.
+            Get your company, open jobs, and tech events listed on {SITE.name}.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link

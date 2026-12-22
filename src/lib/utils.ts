@@ -26,18 +26,98 @@ export function formatIndianNumber(num: number): string {
 }
 
 /**
- * Format salary range in INR
+ * Sanitize search query string from URL params.
+ * Treats empty strings and literal boolean flags ("true"/"false") as no search term.
  */
-export function formatSalary(min?: number | null, max?: number | null, currency = "INR"): string {
-  if (!min && !max) return "Not disclosed";
-  const fmt = (n: number) => {
-    if (currency === "INR") return `₹${formatIndianNumber(n)}`;
-    return `${currency} ${n.toLocaleString()}`;
+export function sanitizeSearchQuery(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === "true" || lower === "false" || lower === "null" || lower === "undefined") {
+    return undefined;
+  }
+  return trimmed.slice(0, 120);
+}
+
+/**
+ * Validate that a URL is an http/https external URL.
+ */
+export function isValidHttpUrl(url?: string | null): boolean {
+  if (!url || !url.trim()) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Canonical salary formatter shared across job cards, detail pages, and APIs.
+ * - Never displays ₹0 or misleading figures when missing/ambiguous.
+ * - Preserves currency without guessing exchange conversions.
+ * - Avoids mislabeling stipends / small values (< ₹1L) as LPA.
+ */
+export function formatSalary(
+  min?: number | null,
+  max?: number | null,
+  currency = "INR",
+  options?: { period?: "YEAR" | "MONTH" | "HOUR" | null; employmentType?: string | null }
+): string {
+  const validMin = typeof min === "number" && Number.isFinite(min) && min > 0 ? min : null;
+  const validMax = typeof max === "number" && Number.isFinite(max) && max > 0 ? max : null;
+
+  if (validMin === null && validMax === null) return "Not Disclosed";
+
+  // Normalize reversed bounds safely without inventing numbers
+  const lo = validMin !== null && validMax !== null ? Math.min(validMin, validMax) : validMin;
+  const hi = validMin !== null && validMax !== null ? Math.max(validMin, validMax) : validMax;
+
+  const cur = (currency || "INR").toUpperCase();
+
+  // For INR values >= 1,00,000, format consistently in Lakhs/Crores without rounding ambiguity
+  const formatInrAnnual = (n: number) => {
+    const lakhs = n / 100000;
+    const formatted = Number.isInteger(lakhs) ? lakhs.toString() : lakhs.toFixed(1).replace(/\.0$/, "");
+    return `₹${formatted}L`;
   };
-  if (min && max) return `${fmt(min)} – ${fmt(max)}`;
-  if (min) return `${fmt(min)}+`;
-  if (max) return `Up to ${fmt(max)}`;
-  return "Not disclosed";
+
+  const formatSingle = (n: number) => {
+    if (cur === "INR") {
+      if (n >= 100000 && options?.period !== "MONTH" && options?.period !== "HOUR") {
+        return formatInrAnnual(n);
+      }
+      return `₹${n.toLocaleString("en-IN")}`;
+    }
+    return `${cur} ${n.toLocaleString("en-US")}`;
+  };
+
+  const periodSuffix = (() => {
+    if (options?.period === "YEAR") return " / yr";
+    if (options?.period === "MONTH") return " / mo";
+    if (options?.period === "HOUR") return " / hr";
+    // When period is not stored explicitly: only label "/ yr" for clearly annual INR salaries (>= 1L, non-internship)
+    if (
+      cur === "INR" &&
+      (lo ?? hi ?? 0) >= 100000 &&
+      options?.employmentType !== "INTERNSHIP"
+    ) {
+      return " / yr";
+    }
+    return "";
+  })();
+
+  if (lo !== null && hi !== null && lo !== hi) {
+    return `${formatSingle(lo)} – ${formatSingle(hi)}${periodSuffix}`;
+  }
+  if (lo !== null && hi !== null && lo === hi) {
+    return `${formatSingle(lo)}${periodSuffix}`;
+  }
+  if (lo !== null) {
+    return `${formatSingle(lo)}+${periodSuffix}`;
+  }
+  return `Up to ${formatSingle(hi!)}${periodSuffix}`;
 }
 
 /**

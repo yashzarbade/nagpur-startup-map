@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { Building2, MapPin, ArrowRight, Plus, Search } from "lucide-react";
+import { Building2, MapPin, Plus, Search, X } from "lucide-react";
 import { CompanyCard } from "@/components/company-card";
 import { EmptyState } from "@/components/empty-state";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Pagination } from "@/components/pagination";
 import { SECTORS, ITEMS_PER_PAGE } from "@/lib/constants";
+import { CANONICAL_COMPANY_CATEGORIES } from "@/lib/company-taxonomy";
 import { StartupMap } from "@/components/startup-map";
 import { getCompanies, getCompaniesBySector, getCompaniesByArea, getCityMapCompanies } from "@/lib/queries/companies";
 import { getCityAreas } from "@/lib/cities";
+import { sanitizeSearchQuery } from "@/lib/utils";
 import type { City } from "@/types";
 
 interface CityStartupsViewProps {
@@ -18,6 +20,7 @@ interface CityStartupsViewProps {
   search?: string;
   sort?: string;
   companyType?: string;
+  hiring?: boolean;
 }
 
 export async function CityStartupsView({
@@ -25,24 +28,36 @@ export async function CityStartupsView({
   sectorSlug,
   areaSlug,
   page = 1,
-  search,
+  search: rawSearch,
   sort,
   companyType,
+  hiring,
 }: CityStartupsViewProps) {
   const cityId = city.id;
   const cityName = city.name;
   const citySlug = city.slug;
   const cityAreas = getCityAreas(citySlug);
+  const search = sanitizeSearchQuery(rawSearch);
 
   const currentPage = Math.max(1, page);
+  const hasActiveFilters = Boolean(search || companyType || hiring || (sort && sort !== "newest"));
 
   const [result, mapCompanies] = await Promise.all([
-    sectorSlug
+    sectorSlug && !hasActiveFilters
       ? getCompaniesBySector(sectorSlug, currentPage, cityId)
-      : areaSlug
+      : areaSlug && !hasActiveFilters
       ? getCompaniesByArea(areaSlug, currentPage, cityId)
-      : getCompanies({ cityId, page: currentPage, search, sort: sort as any }),
-    getCityMapCompanies(cityId, citySlug),
+      : getCompanies({
+          cityId,
+          page: currentPage,
+          search,
+          sort: sort as any,
+          companyType,
+          hiring,
+          sector: sectorSlug ? SECTORS.find((s) => s.slug === sectorSlug)?.label : undefined,
+          area: areaSlug ? areaSlug.replace(/-/g, " ") : undefined,
+        }),
+    currentPage === 1 && !search ? getCityMapCompanies(cityId, citySlug) : Promise.resolve([]),
   ]);
 
   const { companies: companyList, total, totalPages } = result;
@@ -70,29 +85,27 @@ export async function CityStartupsView({
     });
   }
 
-  // Calculate showing range
   const startItem = total > 0 ? (currentPage - 1) * ITEMS_PER_PAGE + 1 : 0;
   const endItem = Math.min(currentPage * ITEMS_PER_PAGE, total);
 
-  // Build base URL for pagination
   const paginationBaseUrl = sectorSlug
     ? `/${citySlug}/startups/${sectorSlug}`
     : areaSlug
     ? `/${citySlug}/areas/${areaSlug}`
     : `/${citySlug}/startups`;
 
-  // Build searchParams for pagination (preserving filters)
   const paginationSearchParams: Record<string, string | undefined> = {};
   if (search) paginationSearchParams.search = search;
   if (sort && sort !== "newest") paginationSearchParams.sort = sort;
   if (companyType) paginationSearchParams.type = companyType;
+  if (hiring) paginationSearchParams.hiring = "true";
 
   return (
     <div className="container-page py-8">
       <Breadcrumbs items={breadcrumbs} />
 
       {/* Page header */}
-      <div className="mb-8">
+      <div className="mb-6">
         <h1 className="text-3xl font-bold tracking-tight">
           {currentSector
             ? `${currentSector.label} Companies & Startups in ${cityName}`
@@ -100,12 +113,89 @@ export async function CityStartupsView({
             ? `Companies & Startups in ${areaSlug.replace(/-/g, " ")}, ${cityName}`
             : `Companies & Startups in ${cityName}`}
         </h1>
-        <p className="text-muted-foreground mt-2">
-          {total > 0
-            ? `Discover ${total} verified companies and startups across ${cityName}'s growing ecosystem.`
-            : `Exploring verified companies and startups across ${cityName}.`}
+        <p className="text-muted-foreground mt-2 max-w-3xl">
+          {search
+            ? `${total} ${total === 1 ? "result" : "results"} matching "${search}" in ${cityName}.`
+            : total > 0
+            ? `Browse ${total} listed startups, IT companies, enterprises, and ecosystem organisations across ${cityName}, ${city.state}.`
+            : `Exploring startups and technology companies across ${cityName}, ${city.state}.`}
         </p>
       </div>
+
+      {/* Server-side GET Search & Filter Form */}
+      <form
+        method="get"
+        action={paginationBaseUrl}
+        className="mb-6 rounded-2xl border bg-card p-4 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_190px_150px_auto_auto] gap-3 items-center"
+      >
+        <div className="relative">
+          <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            name="search"
+            defaultValue={search || ""}
+            placeholder={`Search ${cityName} company, sector, tech, or area...`}
+            aria-label={`Search companies in ${cityName}`}
+            className="w-full rounded-xl border bg-background pl-9 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+          />
+        </div>
+
+        <select
+          name="type"
+          defaultValue={companyType || ""}
+          aria-label="Filter by category"
+          className="w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          <option value="">All Categories</option>
+          {CANONICAL_COMPANY_CATEGORIES.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
+          ))}
+        </select>
+
+        <select
+          name="sort"
+          defaultValue={sort || "newest"}
+          aria-label="Sort companies"
+          className="w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+        >
+          <option value="newest">Newest First</option>
+          <option value="az">Name A–Z</option>
+          <option value="za">Name Z–A</option>
+          <option value="oldest">Oldest First</option>
+        </select>
+
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground px-2 cursor-pointer select-none whitespace-nowrap">
+          <input
+            type="checkbox"
+            name="hiring"
+            value="true"
+            defaultChecked={Boolean(hiring)}
+            className="h-4 w-4 rounded border accent-primary"
+          />
+          Hiring only
+        </label>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+          >
+            Apply
+          </button>
+          {hasActiveFilters && (
+            <Link
+              href={paginationBaseUrl}
+              className="inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+              title="Clear all filters"
+            >
+              <X className="h-3.5 w-3.5" />
+              Clear
+            </Link>
+          )}
+        </div>
+      </form>
 
       {/* Sector filter bar */}
       <div className="flex flex-wrap gap-2 mb-6 pb-6 border-b">
@@ -139,7 +229,7 @@ export async function CityStartupsView({
           ))}
       </div>
 
-      {/* Area quick links if city has areas */}
+      {/* Area quick links */}
       {cityAreas.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-8">
           <span className="text-sm font-medium text-muted-foreground mr-2 self-center">
@@ -162,8 +252,8 @@ export async function CityStartupsView({
         </div>
       )}
 
-      {/* Interactive Map — only show on first page to keep pagination fast */}
-      {currentPage === 1 && (
+      {/* Interactive Map — only on unfiltered first page */}
+      {currentPage === 1 && !search && mapCompanies.length > 0 && (
         <div className="mb-10">
           <StartupMap
             cityName={cityName}
@@ -182,11 +272,13 @@ export async function CityStartupsView({
             <Building2 className="h-5 w-5 text-primary" />
             {currentSector
               ? `${currentSector.label} Companies (${total})`
-              : `All Companies in ${cityName} (${total})`}
+              : search
+              ? `Search Results (${total})`
+              : `${companyType || "All Companies"} in ${cityName} (${total})`}
           </h2>
           {total > 0 && (
             <p className="text-xs text-muted-foreground mt-1">
-              Showing {startItem}–{endItem} of {total} companies
+              Showing {startItem}–{endItem} of {total} listings
             </p>
           )}
         </div>
@@ -204,11 +296,10 @@ export async function CityStartupsView({
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {companyList.map((company: any) => (
-              <CompanyCard key={company.slug} {...company} />
+              <CompanyCard key={company.slug} {...company} citySlug={citySlug} />
             ))}
           </div>
 
-          {/* Server-rendered pagination */}
           {totalPages > 1 && (
             <div className="mt-8 flex justify-center">
               <Pagination
@@ -222,8 +313,16 @@ export async function CityStartupsView({
         </>
       ) : (
         <EmptyState
-          title={`No companies found in ${cityName}${currentSector ? ` in ${currentSector.label}` : ""}`}
-          description={`We don't have verified companies listed for this filter in ${cityName} yet. Help us grow the map!`}
+          title={
+            search
+              ? `No companies matching "${search}" in ${cityName}`
+              : `No companies found in ${cityName}${currentSector ? ` in ${currentSector.label}` : ""}`
+          }
+          description={
+            search || hasActiveFilters
+              ? `Try broadening your search keyword or clearing active filters to explore all listings in ${cityName}.`
+              : `We don't have companies listed for this filter in ${cityName} yet. Help us grow the directory!`
+          }
           actionLabel={`View all ${cityName} companies`}
           actionHref={`/${citySlug}/startups`}
           secondaryLabel={`Add a company in ${cityName}`}

@@ -29,6 +29,9 @@ import {
   Plus,
   Star,
   Eye,
+  Zap,
+  FileText,
+  Image as ImageIcon,
 } from "lucide-react";
 import {
   approveSubmissionAction,
@@ -51,6 +54,9 @@ import {
   updateJobAction,
   createEventAction,
   updateEventAction,
+  approveAdRequestAction,
+  rejectAdRequestAction,
+  expireAdRequestAction,
 } from "@/app/admin/actions";
 import { CompanyModal, JobModal, EventModal } from "@/app/admin/modals";
 import { SITE } from "@/lib/constants";
@@ -66,6 +72,7 @@ interface AdminClientProps {
     activeWalkins?: number;
     upcomingEvents: number;
     pendingClaims: number;
+    pendingAds?: number;
   };
   submissions: any[];
   claims: any[];
@@ -76,6 +83,7 @@ interface AdminClientProps {
   syncRuns: any[];
   cities: any[];
   sourceHealth?: any[];
+  adRequests?: any[];
 }
 
 export function AdminDashboardClient({
@@ -91,10 +99,15 @@ export function AdminDashboardClient({
   syncRuns: initialSyncRuns,
   cities: initialCities,
   sourceHealth: initialSourceHealth = [],
+  adRequests: initialAdRequests = [],
 }: AdminClientProps) {
   const [activeTab, setActiveTab] = React.useState<
-    "OVERVIEW" | "SUBMISSIONS" | "CLAIMS" | "USERS" | "COMPANIES" | "JOBS" | "EVENTS" | "SYNC" | "CITIES"
+    "OVERVIEW" | "SUBMISSIONS" | "CLAIMS" | "USERS" | "COMPANIES" | "JOBS" | "EVENTS" | "SYNC" | "CITIES" | "ADS"
   >("OVERVIEW");
+
+  const [adsList, setAdsList] = React.useState<any[]>(initialAdRequests || []);
+  const [adStatusFilter, setAdStatusFilter] = React.useState<string>("ALL");
+  const [adSearch, setAdSearch] = React.useState<string>("");
 
   const [submissions, setSubmissions] = React.useState(initialSubmissions);
   const [claims, setClaims] = React.useState(initialClaims);
@@ -299,6 +312,88 @@ export function AdminDashboardClient({
       return true;
     });
   }, [submissions, subCityFilter, subTypeFilter, subStatusFilter, subSearch]);
+
+  // ─── Ad Booking Filter & Handlers ──────────────────────────────────────────
+  const filteredAdsList = React.useMemo(() => {
+    return adsList.filter((a) => {
+      if (adStatusFilter !== "ALL" && a.status !== adStatusFilter) return false;
+      if (adSearch) {
+        const q = adSearch.toLowerCase();
+        const matchCompany = a.companyName?.toLowerCase().includes(q);
+        const matchEmail = a.contactEmail?.toLowerCase().includes(q);
+        const matchReq = a.requestId?.toLowerCase().includes(q);
+        const matchUtr = a.utrNumber?.toLowerCase().includes(q);
+        if (!matchCompany && !matchEmail && !matchReq && !matchUtr) return false;
+      }
+      return true;
+    });
+  }, [adsList, adStatusFilter, adSearch]);
+
+  const handleApproveAd = async (requestId: string) => {
+    if (
+      !confirm(
+        `Approve and activate ad ${requestId}? This will immediately start its active duration and make it eligible for public placements.`
+      )
+    ) {
+      return;
+    }
+    setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: true }));
+    try {
+      const res = await approveAdRequestAction(requestId);
+      if (res.success && res.ad) {
+        setAdsList((prev) =>
+          prev.map((a) => (a.requestId === requestId ? res.ad : a))
+        );
+      } else {
+        alert(res.error || "Approval failed");
+      }
+    } catch (err: any) {
+      alert(err.message || "Failed");
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: false }));
+    }
+  };
+
+  const handleRejectAd = async (requestId: string) => {
+    const reason = prompt("Enter rejection reason (will be stored for advertiser review):");
+    if (!reason) return;
+    setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: true }));
+    try {
+      const res = await rejectAdRequestAction(requestId, reason);
+      if (res.success && res.ad) {
+        setAdsList((prev) =>
+          prev.map((a) => (a.requestId === requestId ? res.ad : a))
+        );
+      } else {
+        alert(res.error || "Rejection failed");
+      }
+    } catch (err: any) {
+      alert(err.message || "Failed");
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: false }));
+    }
+  };
+
+  const handleExpireAd = async (requestId: string) => {
+    if (!confirm(`Manually expire ad ${requestId}? It will immediately be taken down from public placements.`)) {
+      return;
+    }
+    setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: true }));
+    try {
+      const res = await expireAdRequestAction(requestId);
+      if (res.success && res.ad) {
+        setAdsList((prev) =>
+          prev.map((a) => (a.requestId === requestId ? res.ad : a))
+        );
+      } else {
+        alert(res.error || "Expire failed");
+      }
+    } catch (err: any) {
+      alert(err.message || "Failed");
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [`ad_${requestId}`]: false }));
+    }
+  };
 
   // ─── Handler: Approve Submission ───────────────────────────────────────
   const handleApproveSubmission = async (id: number) => {
@@ -539,6 +634,13 @@ export function AdminDashboardClient({
           { id: "JOBS", label: "Jobs Moderation", icon: Briefcase, count: jobs.length },
           { id: "EVENTS", label: "Events", icon: Calendar, count: events.length },
           { id: "SYNC", label: "Job Sync Runs", icon: RefreshCw },
+          {
+            id: "ADS",
+            label: "Ad Bookings",
+            icon: Zap,
+            badge: adsList.filter((a) => a.status === "PENDING_APPROVAL" || a.status === "PENDING_PAYMENT").length,
+            count: adsList.length,
+          },
         ].map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
@@ -1771,6 +1873,276 @@ export function AdminDashboardClient({
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: AD BOOKINGS & REVIEW */}
+      {activeTab === "ADS" && (
+        <div className="space-y-6 animate-in fade-in-50 duration-200">
+          {/* Stats Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-2xl border bg-card p-4 shadow-2xs">
+              <div className="text-[11px] text-muted-foreground font-medium">Total Bookings</div>
+              <div className="text-2xl font-bold text-foreground mt-1">{adsList.length}</div>
+            </div>
+            <div className="rounded-2xl border bg-card p-4 shadow-2xs">
+              <div className="text-[11px] text-muted-foreground font-medium">Pending Verification</div>
+              <div className="text-2xl font-bold text-amber-500 mt-1">
+                {adsList.filter((a) => a.status === "PENDING_APPROVAL" || a.status === "PENDING_PAYMENT").length}
+              </div>
+            </div>
+            <div className="rounded-2xl border bg-card p-4 shadow-2xs">
+              <div className="text-[11px] text-muted-foreground font-medium">Live Active Ads</div>
+              <div className="text-2xl font-bold text-emerald-500 mt-1">
+                {adsList.filter((a) => a.status === "ACTIVE").length}
+              </div>
+            </div>
+            <div className="rounded-2xl border bg-card p-4 shadow-2xs">
+              <div className="text-[11px] text-muted-foreground font-medium">Verified Ad Revenue</div>
+              <div className="text-2xl font-bold text-primary mt-1">
+                ₹{adsList
+                  .filter((a) => a.status === "ACTIVE" || a.status === "EXPIRED" || a.status === "APPROVED")
+                  .reduce((sum, a) => sum + (Number(a.planPrice) || 0), 0)
+                  .toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {/* Filter Bar */}
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "ALL", label: "All Statuses" },
+                { id: "PENDING_APPROVAL", label: "Pending Approval" },
+                { id: "ACTIVE", label: "Active" },
+                { id: "EXPIRED", label: "Expired" },
+                { id: "REJECTED", label: "Rejected" },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setAdStatusFilter(s.id)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    adStatusFilter === s.id
+                      ? "bg-primary text-primary-foreground shadow-2xs"
+                      : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <input
+                type="text"
+                value={adSearch}
+                onChange={(e) => setAdSearch(e.target.value)}
+                placeholder="Search company, UTR, email..."
+                className="w-full rounded-xl border bg-background pl-8 pr-3 py-1.5 text-xs outline-none focus:border-primary"
+              />
+            </div>
+          </div>
+
+          {/* Ads Table */}
+          <div className="rounded-2xl border bg-card shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-muted/50 border-b text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="py-3 px-4">Request / Company</th>
+                    <th className="py-3 px-4">Plan & Amount</th>
+                    <th className="py-3 px-4">Placement</th>
+                    <th className="py-3 px-4">Contact</th>
+                    <th className="py-3 px-4">Payment & UTR</th>
+                    <th className="py-3 px-4">Creative Proofs</th>
+                    <th className="py-3 px-4">Status & Window</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {filteredAdsList.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                        No advertising requests found matching the current filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAdsList.map((ad: any) => {
+                      const isPending = ad.status === "PENDING_APPROVAL" || ad.status === "PENDING_PAYMENT";
+                      const isActive = ad.status === "ACTIVE";
+                      const isExpired = ad.status === "EXPIRED";
+                      const isRejected = ad.status === "REJECTED";
+                      const loading = actionLoading[`ad_${ad.requestId}`];
+
+                      return (
+                        <tr key={ad.id || ad.requestId} className="hover:bg-muted/20 transition-colors">
+                          {/* Request / Company */}
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-foreground">{ad.companyName}</div>
+                            <a
+                              href={ad.websiteUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] text-primary hover:underline flex items-center gap-1 mt-0.5"
+                            >
+                              {ad.websiteUrl.replace(/^https?:\/\//, "").slice(0, 24)}...
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                            <div className="text-[10px] text-muted-foreground font-mono mt-1">
+                              ID: {ad.requestId}
+                            </div>
+                          </td>
+
+                          {/* Plan */}
+                          <td className="py-3 px-4">
+                            <span className="font-semibold">{ad.planLabel || ad.plan}</span>
+                            <div className="text-emerald-600 font-bold text-sm mt-0.5">
+                              ₹{ad.planPrice}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {ad.planDays} day duration
+                            </div>
+                          </td>
+
+                          {/* Placement */}
+                          <td className="py-3 px-4">
+                            <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium">
+                              {ad.cityTarget}
+                            </span>
+                            {ad.tagline && (
+                              <div className="text-[11px] text-muted-foreground italic mt-1 line-clamp-1 max-w-[160px]">
+                                &ldquo;{ad.tagline}&rdquo;
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Contact */}
+                          <td className="py-3 px-4">
+                            <div className="font-semibold">{ad.contactName}</div>
+                            <a
+                              href={`mailto:${ad.contactEmail}`}
+                              className="text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              {ad.contactEmail}
+                            </a>
+                          </td>
+
+                          {/* Payment / UTR */}
+                          <td className="py-3 px-4">
+                            <div className="font-mono font-semibold text-foreground text-[11px]">
+                              {ad.utrNumber || "No UTR"}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground mt-0.5">
+                              Submitted {new Date(ad.submittedAt || ad.createdAt).toLocaleDateString()}
+                            </div>
+                          </td>
+
+                          {/* Creative Proofs */}
+                          <td className="py-3 px-4">
+                            <div className="flex flex-col gap-1">
+                              <a
+                                href={`/api/admin/ads/file?requestId=${ad.requestId}&type=payment`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-1 text-[10px] font-semibold hover:bg-muted text-primary"
+                              >
+                                <FileText className="h-3 w-3" />
+                                <span>Payment Proof</span>
+                              </a>
+                              <a
+                                href={`/api/admin/ads/file?requestId=${ad.requestId}&type=banner`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-1 text-[10px] font-semibold hover:bg-muted text-foreground"
+                              >
+                                <ImageIcon className="h-3 w-3" />
+                                <span>Banner Creative</span>
+                              </a>
+                            </div>
+                          </td>
+
+                          {/* Status & Window */}
+                          <td className="py-3 px-4">
+                            <div>
+                              {isActive && (
+                                <span className="rounded-full bg-emerald-500/10 text-emerald-600 px-2 py-0.5 text-[10px] font-bold border border-emerald-500/20">
+                                  ● Active
+                                </span>
+                              )}
+                              {isPending && (
+                                <span className="rounded-full bg-amber-500/10 text-amber-600 px-2 py-0.5 text-[10px] font-bold border border-amber-500/20">
+                                  ⏳ Needs Review
+                                </span>
+                              )}
+                              {isExpired && (
+                                <span className="rounded-full bg-muted text-muted-foreground px-2 py-0.5 text-[10px] font-bold border">
+                                  Expired
+                                </span>
+                              )}
+                              {isRejected && (
+                                <span className="rounded-full bg-red-500/10 text-red-600 px-2 py-0.5 text-[10px] font-bold border border-red-500/20">
+                                  Rejected
+                                </span>
+                              )}
+                            </div>
+                            {ad.activatedAt && (
+                              <div className="text-[10px] text-muted-foreground mt-1">
+                                Activated: {new Date(ad.activatedAt).toLocaleDateString()}
+                              </div>
+                            )}
+                            {ad.expiresAt && (
+                              <div className="text-[10px] font-medium text-foreground">
+                                Expires: {new Date(ad.expiresAt).toLocaleDateString()}
+                              </div>
+                            )}
+                            {ad.rejectionReason && (
+                              <div className="text-[10px] text-red-500 mt-1 max-w-[140px] truncate">
+                                Reason: {ad.rejectionReason}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Actions */}
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {isPending && (
+                                <>
+                                  <button
+                                    onClick={() => handleApproveAd(ad.requestId)}
+                                    disabled={loading}
+                                    className="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-semibold hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                                  >
+                                    {loading ? "..." : "Approve & Activate"}
+                                  </button>
+                                  <button
+                                    onClick={() => handleRejectAd(ad.requestId)}
+                                    disabled={loading}
+                                    className="rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                              {isActive && (
+                                <button
+                                  onClick={() => handleExpireAd(ad.requestId)}
+                                  disabled={loading}
+                                  className="rounded-lg border border-amber-300 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/20 px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50"
+                                >
+                                  {loading ? "..." : "Expire Ad"}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

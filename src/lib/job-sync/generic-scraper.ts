@@ -81,7 +81,7 @@ export async function fetchGenericCareersJobs(
   const response = await fetch(careersUrl, {
     headers: {
       "Accept": "text/html,application/xhtml+xml",
-      "User-Agent": "NagpurStartupMap/1.0 (job-aggregator; +https://nagpurstartupmap.com)",
+      "User-Agent": "CentralIndiaTech/1.0 (job-aggregator; +https://centralindiatech.com)",
     },
     signal: AbortSignal.timeout(15000),
     redirect: "follow",
@@ -257,7 +257,7 @@ async function checkRobotsTxt(targetUrl: string): Promise<boolean> {
     const response = await fetch(robotsUrl, {
       signal: AbortSignal.timeout(5000),
       headers: {
-        "User-Agent": "NagpurStartupMap/1.0",
+        "User-Agent": "CentralIndiaTech/1.0",
       },
     });
 

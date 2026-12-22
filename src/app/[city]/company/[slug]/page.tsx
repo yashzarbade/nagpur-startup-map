@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import {
   Globe,
   MapPin,
   Users,
-  Calendar,
   Briefcase,
   ExternalLink,
   CheckCircle2,
@@ -13,12 +12,16 @@ import {
   ArrowRight,
   ShieldCheck,
   Tag,
+  AlertCircle,
+  Flag,
 } from "lucide-react";
 import { Breadcrumbs } from "@/components/breadcrumbs";
-import { JobCard } from "@/components/job-card";
+import { CompanyCard } from "@/components/company-card";
 import { SITE } from "@/lib/constants";
-import { getCityBySlug, getAllCities } from "@/lib/cities";
-import { getCompanyBySlug } from "@/lib/queries/companies";
+import { getCityBySlug, getAllCities, getCitySlugMap, resolveCitySlug } from "@/lib/cities";
+import { getCompanyBySlug, getCompaniesBySector } from "@/lib/queries/companies";
+import { getDisplayVerificationState, normalizeCompanyCategory } from "@/lib/company-taxonomy";
+import { formatSalary, isValidHttpUrl } from "@/lib/utils";
 import { getCompaniesForCity, getFoundersForCity, getJobsForCity } from "@/lib/data";
 
 type Props = {
@@ -47,23 +50,32 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const city = await getCityBySlug(citySlug);
   if (!city) return { title: "City Not Found" };
 
-  let company = await getCompanyBySlug(slug, city.id);
+  // Check across DB without city restriction first so canonical always reflects the true city
+  let company = await getCompanyBySlug(slug);
   if (!company) {
     const fallbackList = getCompaniesForCity(citySlug);
     company = fallbackList.find((c) => c.slug === slug) as any;
   }
   if (!company) return { title: "Company Not Found" };
 
-  const cityName = city.name;
-  const canonicalUrl = `${SITE.url}/${city.slug}/company/${slug}`;
+  const citySlugMap = await getCitySlugMap();
+  const actualCitySlug = resolveCitySlug({
+    cityId: (company as any).cityId ?? city.id,
+    cityIdMap: citySlugMap,
+    locationHint: company.locationName,
+  });
+  const actualCity = actualCitySlug === city.slug ? city : (await getCityBySlug(actualCitySlug)) || city;
+  const cityName = actualCity.name;
+  const canonicalUrl = `${SITE.url}/${actualCitySlug}/company/${slug}`;
+  const category = normalizeCompanyCategory((company as any).companyType, company.name);
 
   return {
-    title: `${company.name} — Startup & Tech Company in ${cityName} | ${cityName} Startup Map`,
-    description: company.descriptionShort || `Explore ${company.name}, a leading ${company.sector} technology company in ${cityName}.`,
+    title: `${company.name} — ${category} in ${cityName} | ${SITE.name}`,
+    description: company.descriptionShort || `Explore ${company.name}, a ${company.sector || "technology"} ${category.toLowerCase()} in ${cityName}.`,
     alternates: { canonical: canonicalUrl },
     openGraph: {
-      title: `${company.name} — ${cityName} Startup Map`,
-      description: company.descriptionShort || `${company.name} profile, founders, and jobs in ${cityName}.`,
+      title: `${company.name} — ${cityName} | ${SITE.name}`,
+      description: company.descriptionShort || `${company.name} profile, founders, and open jobs in ${cityName}.`,
       url: canonicalUrl,
       images: company.logoUrl ? [{ url: company.logoUrl }] : undefined,
     },
@@ -88,50 +100,103 @@ export default async function CityCompanyPage({ params }: Props) {
   const city = await getCityBySlug(citySlug);
   if (!city) notFound();
 
-  let company = await getCompanyBySlug(slug, city.id);
-  if (!company) {
-    // Fallback to static data if DB is offline
-    const fallbackList = getCompaniesForCity(citySlug);
-    const foundFallback = fallbackList.find((c) => c.slug === slug);
-    if (!foundFallback) notFound();
+  const citySlugMap = await getCitySlugMap();
 
-    const cityFounders = getFoundersForCity(citySlug).filter((f: any) => f.companySlug === slug);
-    const cityJobs = getJobsForCity(citySlug).filter((j: any) => j.companySlug === slug);
-
-    company = {
-      ...foundFallback,
-      founders: cityFounders,
-      jobs: cityJobs,
-      tags: foundFallback.tags || [],
-    } as any;
+  // Look up company globally in DB first so wrong-city URLs redirect cleanly to the true canonical city
+  let company = await getCompanyBySlug(slug);
+  if (company && (company as any).cityId) {
+    const actualCitySlug = resolveCitySlug({
+      cityId: (company as any).cityId,
+      cityIdMap: citySlugMap,
+      locationHint: company.locationName,
+    });
+    if (actualCitySlug && actualCitySlug !== city.slug) {
+      permanentRedirect(`/${actualCitySlug}/company/${slug}`);
+    }
   }
+
+  if (!company) {
+    // Check static datasets across all cities to avoid misrouting
+    for (const candidateCity of ["nagpur", "indore", "bhopal"] as const) {
+      const foundFallback = getCompaniesForCity(candidateCity).find((c) => c.slug === slug);
+      if (foundFallback) {
+        if (candidateCity !== city.slug) {
+          permanentRedirect(`/${candidateCity}/company/${slug}`);
+        }
+        const cityFounders = getFoundersForCity(candidateCity).filter((f: any) => f.companySlug === slug);
+        const cityJobs = getJobsForCity(candidateCity).filter((j: any) => j.companySlug === slug);
+        company = {
+          ...foundFallback,
+          founders: cityFounders,
+          jobs: cityJobs,
+          tags: foundFallback.tags || [],
+        } as any;
+        break;
+      }
+    }
+  }
+
+  if (!company) notFound();
 
   const cityName = city.name;
   const founders = company?.founders || [];
   const jobs = company?.jobs || [];
   const tags = company?.tags || [];
 
-  // Schema.org Structured Data
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: company?.name,
-    url: company?.websiteUrl,
-    logo: company?.logoUrl,
-    description: company?.descriptionShort,
-    address: {
-      "@type": "PostalAddress",
-      addressLocality: cityName,
-      addressRegion: city.state,
-      addressCountry: "IN",
+  const canonicalCategory = normalizeCompanyCategory((company as any).companyType, company?.name);
+  const verificationState = getDisplayVerificationState({
+    verificationStatus: (company as any).verificationStatus,
+    verificationSource: (company as any).verificationSource,
+    claimed: (company as any).claimed,
+  });
+
+  // Related companies in the same city and sector
+  let relatedCompanies: any[] = [];
+  if (company?.sector) {
+    const sectorSlug = company.sector.toLowerCase().replace(/\s+/g, "-");
+    const sectorRes = await getCompaniesBySector(sectorSlug, 1, city.id);
+    relatedCompanies = (sectorRes.companies || [])
+      .filter((c: any) => c.slug !== company.slug)
+      .slice(0, 3);
+  }
+
+  const canonicalUrl = `${SITE.url}/${city.slug}/company/${slug}`;
+
+  // Schema.org Structured Data (Organization + BreadcrumbList)
+  const jsonLd: Record<string, any>[] = [
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      name: company?.name,
+      ...(isValidHttpUrl(company?.websiteUrl) ? { url: company!.websiteUrl } : {}),
+      ...(isValidHttpUrl(company?.logoUrl) ? { logo: company!.logoUrl } : {}),
+      ...(company?.descriptionShort ? { description: company.descriptionShort } : {}),
+      address: {
+        "@type": "PostalAddress",
+        addressLocality: cityName,
+        addressRegion: city.state,
+        addressCountry: "IN",
+        ...(company?.address ? { streetAddress: company.address } : {}),
+      },
+      mainEntityOfPage: canonicalUrl,
     },
-  };
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: SITE.url },
+        { "@type": "ListItem", position: 2, name: cityName, item: `${SITE.url}/${city.slug}` },
+        { "@type": "ListItem", position: 3, name: "Companies", item: `${SITE.url}/${city.slug}/startups` },
+        { "@type": "ListItem", position: 4, name: company?.name || slug, item: canonicalUrl },
+      ],
+    },
+  ];
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
       />
 
       <div className="container-page py-8">
@@ -172,7 +237,7 @@ export default async function CityCompanyPage({ params }: Props) {
               </h1>
               {company?.companyType && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-muted text-foreground border">
-                  {company.companyType}
+                  {canonicalCategory}
                 </span>
               )}
               {company?.hiring && (
@@ -181,9 +246,13 @@ export default async function CityCompanyPage({ params }: Props) {
                   Hiring
                 </span>
               )}
-              {company?.verificationStatus === "VERIFIED" && (
+              {verificationState === "Verified" || verificationState === "Claimed" ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2.5 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Verified
+                  <CheckCircle2 className="h-3.5 w-3.5" /> {verificationState}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                  <AlertCircle className="h-3.5 w-3.5" /> {verificationState}
                 </span>
               )}
             </div>
@@ -334,41 +403,57 @@ export default async function CityCompanyPage({ params }: Props) {
 
               {jobs.length > 0 ? (
                 <div className="grid grid-cols-1 gap-3">
-                  {jobs.map((job) => (
-                    <div
-                      key={job.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-xl border bg-muted/20 hover:bg-muted/40 transition-colors gap-3"
-                    >
-                      <div>
-                        <Link
-                          href={`/${city.slug}/job/${job.slug}`}
-                          className="font-bold text-sm sm:text-base hover:text-primary transition-colors"
-                        >
-                          {job.title}
-                        </Link>
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1 flex-wrap">
-                          <span>{job.department || "Engineering"}</span>
-                          <span>•</span>
-                          <span>{job.location || cityName}</span>
-                          <span>•</span>
-                          <span className="font-medium text-foreground">
-                            {job.remoteType}
-                          </span>
+                  {jobs.map((job: any) => {
+                    const jobCitySlug = resolveCitySlug({
+                      cityId: job.cityId ?? (company as any).cityId,
+                      cityIdMap: citySlugMap,
+                      locationHint: job.location || company?.locationName,
+                    });
+                    const salaryLabel = formatSalary(job.salaryMin, job.salaryMax, job.currency || "INR", {
+                      employmentType: job.employmentType,
+                    });
+                    return (
+                      <div
+                        key={job.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-xl border bg-muted/20 hover:bg-muted/40 transition-colors gap-3"
+                      >
+                        <div>
+                          <Link
+                            href={`/${jobCitySlug}/job/${job.slug}`}
+                            className="font-bold text-sm sm:text-base hover:text-primary transition-colors"
+                          >
+                            {job.title}
+                          </Link>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1 flex-wrap">
+                            <span>{job.department || "Engineering"}</span>
+                            <span>•</span>
+                            <span>{job.location || cityName}</span>
+                            <span>•</span>
+                            <span className="font-medium text-foreground">
+                              {job.remoteType}
+                            </span>
+                            {salaryLabel !== "Not Disclosed" && (
+                              <>
+                                <span>•</span>
+                                <span>{salaryLabel}</span>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      </div>
 
-                      {job.applicationUrl && (
-                        <a
-                          href={job.applicationUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors shrink-0"
-                        >
-                          Apply Now
-                        </a>
-                      )}
-                    </div>
-                  ))}
+                        {job.applicationUrl && isValidHttpUrl(job.applicationUrl) && (
+                          <a
+                            href={job.applicationUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors shrink-0"
+                          >
+                            Apply Now
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="text-center py-8 text-muted-foreground text-sm bg-muted/10 rounded-xl border border-dashed">
@@ -376,6 +461,34 @@ export default async function CityCompanyPage({ params }: Props) {
                 </div>
               )}
             </div>
+
+            {/* Related Companies in Same City & Sector */}
+            {relatedCompanies.length > 0 && (
+              <div className="rounded-2xl border bg-card p-6 shadow-2xs">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold">
+                    More {company?.sector} Companies in {cityName}
+                  </h2>
+                  {company?.sector && (
+                    <Link
+                      href={`/${city.slug}/startups/${company.sector.toLowerCase().replace(/\s+/g, "-")}`}
+                      className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                    >
+                      View all <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {relatedCompanies.map((rc: any) => (
+                    <CompanyCard
+                      key={rc.slug}
+                      {...rc}
+                      citySlug={city.slug}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Sidebar */}
@@ -423,15 +536,28 @@ export default async function CityCompanyPage({ params }: Props) {
                 </div>
 
                 <div className="flex justify-between items-center pt-3">
-                  <span className="text-muted-foreground">Status</span>
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    {company?.verificationStatus === "VERIFIED" ? "Verified" : "Pending"}
+                  <span className="text-muted-foreground">Category</span>
+                  <span className="font-semibold text-foreground text-right">
+                    {canonicalCategory}
+                  </span>
+                </div>
+
+                <div className="flex justify-between items-center pt-3">
+                  <span className="text-muted-foreground">Listing Status</span>
+                  <span
+                    className={`font-semibold text-right ${
+                      verificationState === "Verified" || verificationState === "Claimed"
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {verificationState}
                   </span>
                 </div>
 
                 {company?.lastVerifiedAt && (
                   <div className="flex justify-between items-center pt-3">
-                    <span className="text-muted-foreground">Verified Date</span>
+                    <span className="text-muted-foreground">Last Verified</span>
                     <span className="font-semibold text-foreground">
                       {new Date(company.lastVerifiedAt).toLocaleDateString("en-IN", {
                         month: "short",
@@ -441,6 +567,24 @@ export default async function CityCompanyPage({ params }: Props) {
                     </span>
                   </div>
                 )}
+
+                {(company as any).verificationSource && (
+                  <div className="flex justify-between items-center pt-3 gap-2">
+                    <span className="text-muted-foreground shrink-0">Source</span>
+                    <span className="text-xs text-muted-foreground text-right truncate">
+                      {(company as any).verificationSource}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t">
+                <Link
+                  href={`/contact?subject=data&listing=${encodeURIComponent(company?.name || slug)}`}
+                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+                >
+                  <Flag className="h-3.5 w-3.5" /> Report outdated info or suggest correction
+                </Link>
               </div>
 
               {company?.address && (

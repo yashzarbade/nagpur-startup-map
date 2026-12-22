@@ -1,125 +1,116 @@
 import type { MetadataRoute } from "next";
 import { SITE, SECTORS } from "@/lib/constants";
-import { getAllPublishedCities, getCityAreas } from "@/lib/cities";
-import {
-  getAllCompanies,
-  getAllEvents,
-  getAllFounders,
-  getAllTalent,
-} from "@/lib/data";
+import { getAllPublishedCities, getCityAreas, getCitySlugMap, resolveCitySlug } from "@/lib/cities";
+import { getAllEvents, getAllFounders, getAllTalent } from "@/lib/data";
 import { getAllCompanySlugs } from "@/lib/queries/companies";
 import { getActiveJobSlugs } from "@/lib/queries/jobs";
+import { getAllEventSlugs } from "@/lib/queries/events";
 import { getWalkins } from "@/lib/queries/walkins";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = SITE.url;
+  const citySlugMap = await getCitySlugMap();
 
   // Root platform pages
   const staticPages: MetadataRoute.Sitemap = [
     {
       url: baseUrl,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 1,
     },
     {
-      url: `${baseUrl}/submit`,
-      lastModified: new Date(),
+      url: `${baseUrl}/about`,
       changeFrequency: "monthly",
       priority: 0.5,
     },
     {
-      url: `${baseUrl}/advertise`,
-      lastModified: new Date(),
+      url: `${baseUrl}/contact`,
       changeFrequency: "monthly",
       priority: 0.4,
     },
     {
-      url: `${baseUrl}/about`,
-      lastModified: new Date(),
+      url: `${baseUrl}/advertise`,
       changeFrequency: "monthly",
-      priority: 0.3,
+      priority: 0.4,
     },
     {
-      url: `${baseUrl}/contact`,
-      lastModified: new Date(),
+      url: `${baseUrl}/submit`,
       changeFrequency: "monthly",
-      priority: 0.3,
+      priority: 0.5,
+    },
+    {
+      url: `${baseUrl}/privacy`,
+      changeFrequency: "yearly",
+      priority: 0.2,
+    },
+    {
+      url: `${baseUrl}/terms`,
+      changeFrequency: "yearly",
+      priority: 0.2,
     },
     {
       url: `${baseUrl}/walkins`,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 0.9,
     },
     {
       url: `${baseUrl}/walkins/nagpur`,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 0.85,
     },
     {
       url: `${baseUrl}/walkins/indore`,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 0.85,
     },
     {
       url: `${baseUrl}/walkins/bhopal`,
-      lastModified: new Date(),
       changeFrequency: "daily",
       priority: 0.85,
     },
     {
       url: `${baseUrl}/submit/walkin`,
-      lastModified: new Date(),
       changeFrequency: "monthly",
       priority: 0.5,
     },
   ];
 
-  // Dynamic pages for all published cities ONLY (strictly excluding unpublished cities)
+  // Dynamic pages for published cities only
   const publishedCities = await getAllPublishedCities();
   const cityPages: MetadataRoute.Sitemap = [];
 
   for (const city of publishedCities) {
-    // City Hub
-    cityPages.push({
-      url: `${baseUrl}/${city.slug}`,
-      lastModified: new Date(),
-      changeFrequency: "daily",
-      priority: 0.95,
-    });
+    const lastMod = city.updatedAt ? new Date(city.updatedAt) : undefined;
 
-    // City Subsections
     cityPages.push(
       {
+        url: `${baseUrl}/${city.slug}`,
+        ...(lastMod ? { lastModified: lastMod } : {}),
+        changeFrequency: "daily",
+        priority: 0.95,
+      },
+      {
         url: `${baseUrl}/${city.slug}/startups`,
-        lastModified: new Date(),
         changeFrequency: "daily",
         priority: 0.9,
       },
       {
         url: `${baseUrl}/${city.slug}/jobs`,
-        lastModified: new Date(),
         changeFrequency: "daily",
         priority: 0.9,
       },
       {
         url: `${baseUrl}/${city.slug}/events`,
-        lastModified: new Date(),
         changeFrequency: "weekly",
         priority: 0.8,
       },
       {
         url: `${baseUrl}/${city.slug}/founders`,
-        lastModified: new Date(),
         changeFrequency: "weekly",
         priority: 0.7,
       },
       {
         url: `${baseUrl}/${city.slug}/hiring`,
-        lastModified: new Date(),
         changeFrequency: "daily",
         priority: 0.8,
       }
@@ -129,7 +120,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     SECTORS.filter((s) => s.slug !== "other").forEach((sector) => {
       cityPages.push({
         url: `${baseUrl}/${city.slug}/startups/${sector.slug}`,
-        lastModified: new Date(),
         changeFrequency: "weekly",
         priority: 0.75,
       });
@@ -140,69 +130,97 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     areas.forEach((area) => {
       cityPages.push({
         url: `${baseUrl}/${city.slug}/areas/${area.slug}`,
-        lastModified: new Date(),
         changeFrequency: "weekly",
         priority: 0.7,
       });
     });
 
-    // City Role Pages
+    // City Role Pages (matching actual POPULAR_ROLES slugs)
     const commonRoles = [
       "software-engineer",
-      "frontend-engineer",
-      "backend-engineer",
-      "full-stack-engineer",
-      "ai-ml-engineer",
+      "full-stack-developer",
+      "ai-engineer",
+      "backend-developer",
+      "frontend-developer",
+      "devops-engineer",
+      "customer-support",
       "product-manager",
-      "sales-bd",
-      "internship",
     ];
     commonRoles.forEach((role) => {
       cityPages.push({
         url: `${baseUrl}/${city.slug}/jobs/${role}`,
-        lastModified: new Date(),
         changeFrequency: "weekly",
-        priority: 0.75,
+        priority: 0.7,
       });
     });
   }
 
-  // Entity pages (database-backed dynamic company slugs across Nagpur, Indore, Bhopal)
+  // Company pages — derive city strictly from live DB cities map
   const allCompanySlugs = await getAllCompanySlugs();
-  const companyPages: MetadataRoute.Sitemap = allCompanySlugs.map((c) => {
-    const citySlug = c.cityId === 3 ? "indore" : c.cityId === 6 ? "bhopal" : "nagpur";
-    return {
-      url: `${baseUrl}/${citySlug}/company/${c.slug}`,
-      lastModified: c.updatedAt ? new Date(c.updatedAt) : new Date(),
-      changeFrequency: "weekly" as const,
-      priority: 0.8,
-    };
-  });
-
-  // Jobs: only active jobs
-  const activeJobs = await getActiveJobSlugs();
-  const jobPages: MetadataRoute.Sitemap = activeJobs.map((j: any) => {
-    const citySlug = (j as any).cityId === 3 ? "indore" : (j as any).cityId === 6 ? "bhopal" : "nagpur";
-    return {
-      url: `${baseUrl}/${citySlug}/job/${j.slug}`,
-      lastModified: new Date(j.postedAt),
-      changeFrequency: "daily" as const,
-      priority: 0.7,
-    };
-  });
-
-  // Events: only upcoming verified events
-  const eventPages: MetadataRoute.Sitemap = getAllEvents()
-    .filter((e) => e.status === "UPCOMING" && new Date(e.date) >= new Date())
-    .map((e) => {
-      const citySlug = (e as any).cityId === 3 || e.location?.includes("Indore") || e.venue?.includes("Indore") ? "indore" : (e as any).cityId === 6 || e.location?.includes("Bhopal") ? "bhopal" : "nagpur";
-      return {
-        url: `${baseUrl}/${citySlug}/event/${e.slug}`,
-        lastModified: new Date(e.date),
-        changeFrequency: "weekly" as const,
-        priority: 0.6,
-      };
+  const seenCompanyUrls = new Set<string>();
+  const companyPages: MetadataRoute.Sitemap = [];
+  for (const c of allCompanySlugs) {
+    const citySlug = resolveCitySlug({
+      cityId: c.cityId,
+      cityIdMap: citySlugMap,
     });
+    const url = `${baseUrl}/${citySlug}/company/${c.slug}`;
+    if (seenCompanyUrls.has(url)) continue;
+    seenCompanyUrls.add(url);
+    companyPages.push({
+      url,
+      ...(c.updatedAt ? { lastModified: new Date(c.updatedAt) } : {}),
+      changeFrequency: "weekly",
+      priority: 0.8,
+    });
+  }
+
+  // Active, non-expired, freshly verified jobs ONLY
+  const activeJobs = await getActiveJobSlugs();
+  const seenJobUrls = new Set<string>();
+  const jobPages: MetadataRoute.Sitemap = [];
+  for (const j of activeJobs) {
+    const citySlug = resolveCitySlug({
+      cityId: (j as any).cityId,
+      cityIdMap: citySlugMap,
+    });
+    const url = `${baseUrl}/${citySlug}/job/${j.slug}`;
+    if (seenJobUrls.has(url)) continue;
+    seenJobUrls.add(url);
+    jobPages.push({
+      url,
+      lastModified: new Date((j as any).updatedAt || j.postedAt),
+      changeFrequency: "daily",
+      priority: 0.7,
+    });
+  }
+
+  // Upcoming events ONLY
+  let upcomingEventsList: Array<{ slug: string; cityId: number | null; updatedAt?: Date | null }> = [];
+  try {
+    upcomingEventsList = await getAllEventSlugs();
+  } catch {
+    upcomingEventsList = getAllEvents()
+      .filter((e) => e.status === "UPCOMING" && new Date(e.date) >= new Date())
+      .map((e) => ({
+        slug: e.slug,
+        cityId: (e as any).cityId ?? null,
+        updatedAt: new Date(e.date),
+      }));
+  }
+
+  const eventPages: MetadataRoute.Sitemap = upcomingEventsList.map((e) => {
+    const citySlug = resolveCitySlug({
+      cityId: e.cityId,
+      cityIdMap: citySlugMap,
+    });
+    return {
+      url: `${baseUrl}/${citySlug}/event/${e.slug}`,
+      ...(e.updatedAt ? { lastModified: new Date(e.updatedAt) } : {}),
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    };
+  });
 
   const { walkins: activeWalkins } = await getWalkins({ freshness: "upcoming" });
   const walkinPages: MetadataRoute.Sitemap = activeWalkins.map((w) => ({
@@ -214,14 +232,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const founderPages: MetadataRoute.Sitemap = getAllFounders().map((f) => ({
     url: `${baseUrl}/founder/${f.slug}`,
-    lastModified: new Date(),
     changeFrequency: "monthly" as const,
     priority: 0.6,
   }));
 
   const talentPages: MetadataRoute.Sitemap = getAllTalent().map((t) => ({
     url: `${baseUrl}/talent/${t.slug}`,
-    lastModified: new Date(),
     changeFrequency: "weekly" as const,
     priority: 0.5,
   }));

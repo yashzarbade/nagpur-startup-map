@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Building2, MapPin, Users, ExternalLink } from "lucide-react";
+import { Building2, MapPin, Users } from "lucide-react";
 import { cn, companyUrl, truncate } from "@/lib/utils";
+import { resolveCitySlug } from "@/lib/city-utils";
+import { getDisplayVerificationState, normalizeCompanyCategory } from "@/lib/company-taxonomy";
 
 interface CompanyCardProps {
   name: string;
@@ -19,6 +21,8 @@ interface CompanyCardProps {
   teamSize?: string | null;
   featured?: boolean;
   verificationStatus?: string;
+  verificationSource?: string | null;
+  claimed?: boolean;
   className?: string;
 }
 
@@ -36,17 +40,35 @@ export function CompanyCard({
   teamSize,
   featured,
   verificationStatus,
+  verificationSource,
+  claimed,
   className,
 }: CompanyCardProps) {
   const pathname = usePathname();
-  const currentCity =
-    citySlug ||
-    (cityId === 3 ? "indore" : cityId === 1 ? "nagpur" : undefined) ||
-    (pathname?.startsWith("/indore")
-      ? "indore"
-      : locationName?.toLowerCase().includes("indore")
-      ? "indore"
-      : "nagpur");
+  const pathCity = pathname?.startsWith("/indore")
+    ? "indore"
+    : pathname?.startsWith("/bhopal")
+    ? "bhopal"
+    : pathname?.startsWith("/nagpur")
+    ? "nagpur"
+    : undefined;
+
+  // Always prefer the company's actual DB citySlug or cityId over the current pathname
+  const currentCity = resolveCitySlug({
+    citySlug,
+    cityId,
+    locationHint: locationName || pathCity,
+  });
+
+  const displayCategory = companyType
+    ? normalizeCompanyCategory(companyType, name)
+    : undefined;
+
+  const verificationLabel = getDisplayVerificationState({
+    verificationStatus,
+    verificationSource,
+    claimed,
+  });
 
   return (
     <Link
@@ -86,9 +108,9 @@ export function CompanyCard({
             {name}
           </h3>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-            {companyType && (
+            {displayCategory && (
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground border">
-                {companyType}
+                {displayCategory}
               </span>
             )}
             {sector && (
@@ -126,10 +148,15 @@ export function CompanyCard({
         )}
       </div>
 
-      {/* Verified indicator */}
-      {verificationStatus === "VERIFIED" && (
+      {/* Verified indicator (only when genuine evidence or claim exists) */}
+      {(verificationLabel === "Verified" || verificationLabel === "Claimed") && (
         <div className="absolute bottom-3 right-3">
-          <span className="text-blue-500 text-xs" title="Verified">✓</span>
+          <span
+            className="text-blue-500 text-xs"
+            title={verificationLabel}
+          >
+            ✓
+          </span>
         </div>
       )}
     </Link>

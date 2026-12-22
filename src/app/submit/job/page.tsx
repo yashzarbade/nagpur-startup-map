@@ -38,7 +38,7 @@ export default function SubmitJobPage() {
     setError(null);
 
     try {
-      const cityId = formData.city === "indore" ? 3 : 1;
+      const cityId = formData.city === "indore" ? 3 : formData.city === "bhopal" ? 6 : 1;
       const res = await createSubmissionAction({
         type: "JOB",
         cityId,
@@ -79,7 +79,7 @@ export default function SubmitJobPage() {
         </Link>
         <h1 className="text-3xl font-bold tracking-tight">Post a Tech Job</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Publish your opening or submit a role for Nagpur &amp; Indore talent on {SITE.name}.
+          Publish your opening or submit a role for Nagpur, Indore &amp; Bhopal talent on {SITE.name}.
         </p>
       </div>
 
@@ -133,13 +133,19 @@ export default function SubmitJobPage() {
                       setFormData({
                         ...formData,
                         city: e.target.value,
-                        location: e.target.value === "indore" ? "Indore" : "Nagpur",
+                        location:
+                          e.target.value === "indore"
+                            ? "Indore"
+                            : e.target.value === "bhopal"
+                            ? "Bhopal"
+                            : "Nagpur",
                       })
                     }
                     className="w-full rounded-xl border bg-background py-2 px-3 text-xs text-foreground focus:ring-2 focus:ring-primary focus:outline-hidden"
                   >
                     <option value="nagpur">Nagpur (Maharashtra)</option>
                     <option value="indore">Indore (Madhya Pradesh)</option>
+                    <option value="bhopal">Bhopal (Madhya Pradesh)</option>
                   </select>
                 </div>
 

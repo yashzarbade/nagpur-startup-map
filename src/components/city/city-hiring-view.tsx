@@ -50,7 +50,7 @@ export async function CityHiringView({ city }: CityHiringViewProps) {
       {companyList.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {companyList.map((company: any) => (
-            <CompanyCard key={company.slug} {...company} />
+            <CompanyCard key={company.slug} {...company} citySlug={citySlug} />
           ))}
         </div>
       ) : (

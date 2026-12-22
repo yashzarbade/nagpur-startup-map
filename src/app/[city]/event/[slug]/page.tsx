@@ -51,11 +51,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalUrl = `${SITE.url}/${city.slug}/event/${slug}`;
 
   return {
-    title: `${event.title} — ${cityName} Tech Event | ${cityName} Startup Map`,
+    title: `${event.title} — ${cityName} Tech Event | ${SITE.name}`,
     description: event.description || `Attend ${event.title} in ${cityName}. Details, schedule, venue and registration.`,
     alternates: { canonical: canonicalUrl },
     openGraph: {
-      title: `${event.title} — ${cityName}`,
+      title: `${event.title} — ${cityName} | ${SITE.name}`,
       description: event.description || `${event.title} in ${cityName}`,
       url: canonicalUrl,
       images: event.imageUrl ? [{ url: event.imageUrl }] : undefined,
@@ -72,15 +72,23 @@ export default async function CityEventPage({ params }: Props) {
   if (!event) notFound();
 
   const cityName = city.name;
+  const isPastEvent = event.status === "COMPLETED" || event.status === "CANCELLED" || (event.date && new Date(event.date).getTime() < Date.now());
 
-  // Schema.org Event Structured Data
-  const jsonLd = {
+  // Schema.org Event Structured Data (omit InStock offers for past/cancelled events)
+  const numericPrice = event.price && /^\d+(\.\d+)?$/.test(event.price.replace(/[^\d.]/g, ""))
+    ? event.price.replace(/[^\d.]/g, "")
+    : undefined;
+
+  const jsonLd: Record<string, any> = {
     "@context": "https://schema.org",
     "@type": "Event",
     name: event.title,
     description: event.description,
     startDate: event.date ? new Date(event.date).toISOString() : undefined,
-    eventStatus: "https://schema.org/EventScheduled",
+    eventStatus:
+      event.status === "CANCELLED"
+        ? "https://schema.org/EventCancelled"
+        : "https://schema.org/EventScheduled",
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     location: {
       "@type": "Place",
@@ -92,24 +100,32 @@ export default async function CityEventPage({ params }: Props) {
         addressCountry: "IN",
       },
     },
-    organizer: {
-      "@type": "Organization",
-      name: event.organizer,
-    },
-    offers: {
-      "@type": "Offer",
-      price: event.price === "Free" || !event.price ? "0" : event.price,
-      priceCurrency: "INR",
-      url: event.registrationUrl,
-      availability: "https://schema.org/InStock",
-    },
+    ...(event.organizer
+      ? {
+          organizer: {
+            "@type": "Organization",
+            name: event.organizer,
+          },
+        }
+      : {}),
+    ...(!isPastEvent && (event.price === "Free" || !event.price || numericPrice)
+      ? {
+          offers: {
+            "@type": "Offer",
+            price: event.price === "Free" || !event.price ? "0" : numericPrice,
+            priceCurrency: "INR",
+            ...(event.registrationUrl ? { url: event.registrationUrl } : {}),
+            availability: "https://schema.org/InStock",
+          },
+        }
+      : {}),
   };
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
       />
 
       <div className="container-page py-8">

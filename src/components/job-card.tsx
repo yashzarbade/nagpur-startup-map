@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MapPin, Clock, Briefcase, IndianRupee, Building2 } from "lucide-react";
 import { cn, jobUrl, companyUrl, formatSalary, formatExperience, getRelativeTime, getFreshnessLevel } from "@/lib/utils";
+import { resolveCitySlug } from "@/lib/city-utils";
 
 interface JobCardProps {
   title: string;
@@ -9,6 +10,8 @@ interface JobCardProps {
   companySlug: string;
   citySlug?: string;
   cityId?: number | null;
+  companyCityId?: number | null;
+  companyCitySlug?: string;
   companyLogo?: string | null;
   location?: string | null;
   remoteType?: string | null;
@@ -45,6 +48,8 @@ export function JobCard({
   companySlug,
   citySlug,
   cityId,
+  companyCityId,
+  companyCitySlug,
   companyLogo,
   location,
   remoteType,
@@ -59,10 +64,26 @@ export function JobCard({
   featured,
   className,
 }: JobCardProps) {
-  const activeCity =
-    citySlug ||
-    (cityId === 3 ? "indore" : cityId === 1 ? "nagpur" : undefined) ||
-    (location?.toLowerCase().includes("indore") ? "indore" : "nagpur");
+  // Always derive the job URL from the job's own city record first
+  const activeCity = resolveCitySlug({
+    citySlug,
+    cityId,
+    locationHint: location,
+  });
+
+  // Company profile link uses the company's own city when known
+  const activeCompanyCity =
+    companyCitySlug || companyCityId
+      ? resolveCitySlug({
+          citySlug: companyCitySlug,
+          cityId: companyCityId,
+          locationHint: location,
+        })
+      : activeCity;
+
+  const formattedSalary = formatSalary(salaryMin, salaryMax, currency || "INR", {
+    employmentType,
+  });
 
   const freshness = getFreshnessLevel(postedAt);
 
@@ -108,7 +129,7 @@ export function JobCard({
             {title}
           </Link>
           <Link
-            href={companyUrl(companySlug, activeCity)}
+            href={companyUrl(companySlug, activeCompanyCity)}
             className="text-xs text-muted-foreground hover:text-foreground transition-colors"
           >
             {companyName}
@@ -138,18 +159,18 @@ export function JobCard({
 
       {/* Salary + Experience */}
       <div className="flex items-center gap-3 text-xs text-muted-foreground mb-3">
-        {(salaryMin || salaryMax) && (
-          <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1">
+          {formattedSalary !== "Not Disclosed" && (currency || "INR").toUpperCase() === "INR" && (
             <IndianRupee className="h-3 w-3" />
-            {formatSalary(salaryMin, salaryMax, currency || "INR")}
-          </span>
-        )}
-        {(experienceMin !== null || experienceMax !== null) && (
+          )}
+          {formattedSalary}
+        </span>
+        {(experienceMin !== null && experienceMin !== undefined) || (experienceMax !== null && experienceMax !== undefined) ? (
           <span className="flex items-center gap-1">
             <Briefcase className="h-3 w-3" />
             {formatExperience(experienceMin, experienceMax)}
           </span>
-        )}
+        ) : null}
       </div>
 
       {/* Skills */}
@@ -181,7 +202,7 @@ export function JobCard({
           {getRelativeTime(postedAt)}
         </span>
         <Link
-          href={jobUrl(slug)}
+          href={jobUrl(slug, activeCity)}
           className="text-xs font-medium text-primary hover:text-primary/80 transition-colors"
         >
           View Details →

@@ -1,17 +1,20 @@
 import { db } from "@/db";
 import { jobs, companies } from "@/db/schema";
-import { eq, and, desc, asc, sql, count, gte, ilike } from "drizzle-orm";
+import { eq, and, desc, sql, count, gte, ilike } from "drizzle-orm";
 import { JOBS_PER_PAGE } from "@/lib/constants";
+import { sanitizeSearchQuery } from "@/lib/utils";
+import { getActiveJobCondition, isJobEffectivelyExpired } from "@/lib/jobs-policy";
 import { JOBS_DATA, COMPANIES_DATA, getJobsForCity, getAllJobs } from "@/lib/data";
+import { resolveCitySlug } from "@/lib/cities";
 import type { JobFilters } from "@/types";
 
 /**
  * Get jobs with filters, search, sorting, and pagination.
- * Queries PostgreSQL database; gracefully falls back to JOBS_DATA if DB is offline/unconfigured.
+ * Queries PostgreSQL database; gracefully falls back to static data if DB is offline/unconfigured.
  */
 export async function getJobs(filters: JobFilters = {}) {
   const {
-    search,
+    search: rawSearch,
     employmentType,
     remoteType,
     department,
@@ -21,17 +24,27 @@ export async function getJobs(filters: JobFilters = {}) {
     page = 1,
   } = filters;
 
+  const search = sanitizeSearchQuery(rawSearch);
+
   if (process.env.DATABASE_URL) {
     try {
-      const conditions = [eq(jobs.status, "ACTIVE")];
+      const conditions = [getActiveJobCondition()];
 
       if (cityId) {
         conditions.push(eq(jobs.cityId, cityId));
       }
 
       if (search) {
+        const pattern = `%${search}%`;
         conditions.push(
-          sql`(${jobs.title} ILIKE ${"%" + search + "%"} OR ${jobs.skills} ILIKE ${"%" + search + "%"})`
+          sql`(
+            ${jobs.title} ILIKE ${pattern}
+            OR ${jobs.skills} ILIKE ${pattern}
+            OR ${jobs.description} ILIKE ${pattern}
+            OR ${jobs.location} ILIKE ${pattern}
+            OR ${jobs.department} ILIKE ${pattern}
+            OR ${companies.name} ILIKE ${pattern}
+          )`
         );
       }
       if (employmentType) {
@@ -57,9 +70,9 @@ export async function getJobs(filters: JobFilters = {}) {
       const orderBy = (() => {
         switch (sort) {
           case "salary-high":
-            return desc(jobs.salaryMax);
+            return sql`${jobs.salaryMax} DESC NULLS LAST`;
           case "salary-low":
-            return asc(jobs.salaryMin);
+            return sql`${jobs.salaryMin} ASC NULLS LAST`;
           case "newest":
           default:
             return desc(jobs.postedAt);
@@ -72,6 +85,7 @@ export async function getJobs(filters: JobFilters = {}) {
         db
           .select({
             id: jobs.id,
+            cityId: jobs.cityId,
             title: jobs.title,
             slug: jobs.slug,
             location: jobs.location,
@@ -84,11 +98,14 @@ export async function getJobs(filters: JobFilters = {}) {
             currency: jobs.currency,
             skills: jobs.skills,
             postedAt: jobs.postedAt,
+            expiresAt: jobs.expiresAt,
+            lastSeenAt: jobs.lastSeenAt,
             featured: jobs.featured,
             department: jobs.department,
             companyName: companies.name,
             companySlug: companies.slug,
             companyLogo: companies.logoUrl,
+            companyCityId: companies.cityId,
           })
           .from(jobs)
           .innerJoin(companies, eq(jobs.companyId, companies.id))
@@ -96,7 +113,11 @@ export async function getJobs(filters: JobFilters = {}) {
           .orderBy(desc(jobs.featured), orderBy)
           .limit(JOBS_PER_PAGE)
           .offset(offset),
-        db.select({ count: count() }).from(jobs).where(where),
+        db
+          .select({ count: count() })
+          .from(jobs)
+          .innerJoin(companies, eq(jobs.companyId, companies.id))
+          .where(where),
       ]);
 
       const totalCount = totalResult[0]?.count ?? 0;
@@ -111,34 +132,32 @@ export async function getJobs(filters: JobFilters = {}) {
     }
   }
 
-  // Fallback to static data (only for Nagpur / cityId 1 or unspecified)
-  if (cityId && cityId !== 1) {
-    return {
-      jobs: [],
-      total: 0,
-      page,
-      totalPages: 0,
-    };
-  }
+  // Fallback to static data strictly scoped to requested city and active policy
+  const baseList = cityId
+    ? getJobsForCity(resolveCitySlug({ cityId }))
+    : getAllJobs();
 
-  let filtered = [...JOBS_DATA];
+  let filtered = baseList.filter((j: any) => !isJobEffectivelyExpired(j));
   if (search) {
     const q = search.toLowerCase();
     filtered = filtered.filter(
-      (j) =>
-        j.title.toLowerCase().includes(q) ||
-        (j.skills && j.skills.toLowerCase().includes(q))
+      (j: any) =>
+        (j.title || "").toLowerCase().includes(q) ||
+        (j.skills || "").toLowerCase().includes(q) ||
+        (j.companyName || "").toLowerCase().includes(q) ||
+        (j.location || "").toLowerCase().includes(q) ||
+        (j.department || "").toLowerCase().includes(q)
     );
   }
   if (employmentType) {
-    filtered = filtered.filter((j) => j.employmentType === employmentType);
+    filtered = filtered.filter((j: any) => j.employmentType === employmentType);
   }
   if (remoteType) {
-    filtered = filtered.filter((j) => j.remoteType === remoteType);
+    filtered = filtered.filter((j: any) => j.remoteType === remoteType);
   }
   if (department) {
     filtered = filtered.filter(
-      (j) => j.department?.toLowerCase() === department.toLowerCase()
+      (j: any) => j.department?.toLowerCase() === department.toLowerCase()
     );
   }
   if (freshness) {
@@ -146,16 +165,16 @@ export async function getJobs(filters: JobFilters = {}) {
     if (freshness === "today") cutoff.setDate(cutoff.getDate() - 1);
     else if (freshness === "week") cutoff.setDate(cutoff.getDate() - 7);
     else if (freshness === "month") cutoff.setDate(cutoff.getDate() - 30);
-    filtered = filtered.filter((j) => new Date(j.postedAt) >= cutoff);
+    filtered = filtered.filter((j: any) => new Date(j.postedAt) >= cutoff);
   }
 
   if (sort === "salary-high") {
-    filtered.sort((a, b) => (b.salaryMax ?? 0) - (a.salaryMax ?? 0));
+    filtered.sort((a: any, b: any) => (b.salaryMax ?? 0) - (a.salaryMax ?? 0));
   } else if (sort === "salary-low") {
-    filtered.sort((a, b) => (a.salaryMin ?? 0) - (b.salaryMin ?? 0));
+    filtered.sort((a: any, b: any) => (a.salaryMin ?? Number.MAX_SAFE_INTEGER) - (b.salaryMin ?? Number.MAX_SAFE_INTEGER));
   } else {
     filtered.sort(
-      (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
+      (a: any, b: any) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
     );
   }
 
@@ -163,7 +182,7 @@ export async function getJobs(filters: JobFilters = {}) {
   const paginated = filtered.slice(offset, offset + JOBS_PER_PAGE);
 
   return {
-    jobs: paginated.map((j) => ({
+    jobs: paginated.map((j: any) => ({
       ...j,
       postedAt: new Date(j.postedAt),
     })),
@@ -247,7 +266,7 @@ export async function getRelatedJobs(
   if (process.env.DATABASE_URL) {
     try {
       const conditions = [
-        eq(jobs.status, "ACTIVE"),
+        getActiveJobCondition(),
         sql`${jobs.id} != ${jobId}`
       ];
       if (cityId) {
@@ -257,6 +276,7 @@ export async function getRelatedJobs(
       const related = await db
         .select({
           id: jobs.id,
+          cityId: jobs.cityId,
           title: jobs.title,
           slug: jobs.slug,
           location: jobs.location,
@@ -275,16 +295,19 @@ export async function getRelatedJobs(
         )
         .limit(limit);
 
-      if (related.length > 0) return related;
+      return related;
     } catch {
       // Fall through to fallback
     }
   }
 
-  return JOBS_DATA.filter((j) => j.id !== jobId)
+  const fallback = cityId ? getJobsForCity(resolveCitySlug({ cityId })) : JOBS_DATA;
+  return fallback
+    .filter((j: any) => j.id !== jobId && !isJobEffectivelyExpired(j))
     .slice(0, limit)
-    .map((j) => ({
+    .map((j: any) => ({
       id: j.id,
+      cityId: j.cityId ?? cityId ?? 1,
       title: j.title,
       slug: j.slug,
       location: j.location,
@@ -302,14 +325,15 @@ export async function getRelatedJobs(
 export async function getLatestJobs(limit = 6, cityId?: number) {
   if (process.env.DATABASE_URL) {
     try {
-      const conditions = [eq(jobs.status, "ACTIVE")];
+      const conditions = [getActiveJobCondition()];
       if (cityId) {
         conditions.push(eq(jobs.cityId, cityId));
       }
 
-      const list = await db
+      return await db
         .select({
           id: jobs.id,
+          cityId: jobs.cityId,
           title: jobs.title,
           slug: jobs.slug,
           location: jobs.location,
@@ -332,37 +356,12 @@ export async function getLatestJobs(limit = 6, cityId?: number) {
         .where(and(...conditions))
         .orderBy(desc(jobs.featured), desc(jobs.postedAt))
         .limit(limit);
-
-      if (list.length > 0) return list;
     } catch {
       // Fall through to fallback
     }
   }
 
-  // Fallback (Nagpur only)
-  if (cityId && cityId !== 1) {
-    return [];
-  }
-
-  return JOBS_DATA.slice(0, limit).map((j) => ({
-    id: j.id,
-    title: j.title,
-    slug: j.slug,
-    location: j.location,
-    remoteType: j.remoteType,
-    employmentType: j.employmentType,
-    experienceMin: j.experienceMin,
-    experienceMax: j.experienceMax,
-    salaryMin: j.salaryMin,
-    salaryMax: j.salaryMax,
-    currency: j.currency,
-    skills: j.skills,
-    postedAt: new Date(j.postedAt),
-    featured: j.featured,
-    companyName: j.companyName,
-    companySlug: j.companySlug,
-    companyLogo: j.companyLogo ?? null,
-  }));
+  return [];
 }
 
 /**
@@ -374,7 +373,7 @@ export async function getJobsByCompany(companyId: number) {
       return await db
         .select()
         .from(jobs)
-        .where(and(eq(jobs.companyId, companyId), eq(jobs.status, "ACTIVE")))
+        .where(and(eq(jobs.companyId, companyId), getActiveJobCondition()))
         .orderBy(desc(jobs.postedAt));
     } catch {
       // Fall through to fallback
@@ -390,7 +389,7 @@ export async function getJobsByCompany(companyId: number) {
 export async function countActiveJobs(cityId?: number): Promise<number> {
   if (process.env.DATABASE_URL) {
     try {
-      const conditions = [eq(jobs.status, "ACTIVE")];
+      const conditions = [getActiveJobCondition()];
       if (cityId) {
         conditions.push(eq(jobs.cityId, cityId));
       }
@@ -399,17 +398,13 @@ export async function countActiveJobs(cityId?: number): Promise<number> {
         .select({ count: count() })
         .from(jobs)
         .where(and(...conditions));
-      if (result?.count !== undefined) return result.count;
+      return result?.count ?? 0;
     } catch {
       // Fall through to fallback
     }
   }
 
-  if (cityId && cityId !== 1) {
-    return 0;
-  }
-
-  return JOBS_DATA.length;
+  return 0;
 }
 
 /**
@@ -418,32 +413,26 @@ export async function countActiveJobs(cityId?: number): Promise<number> {
 export async function getActiveJobSlugs(cityId?: number) {
   if (process.env.DATABASE_URL) {
     try {
-      const conditions = [eq(jobs.status, "ACTIVE")];
+      const conditions = [getActiveJobCondition()];
       if (cityId) {
         conditions.push(eq(jobs.cityId, cityId));
       }
 
-      const slugs = await db
+      return await db
         .select({
           slug: jobs.slug,
           cityId: jobs.cityId,
           postedAt: jobs.postedAt,
+          updatedAt: jobs.updatedAt,
         })
         .from(jobs)
         .where(and(...conditions));
-
-      if (slugs.length > 0) return slugs;
     } catch {
       // Fall through to fallback
     }
   }
 
-  const list = cityId === 3 ? getJobsForCity("indore") : cityId === 1 ? getJobsForCity("nagpur") : getAllJobs();
-  return list.map((j: any) => ({
-    slug: j.slug,
-    cityId: (j as any).cityId || (j.location?.toLowerCase().includes("indore") ? 3 : 1),
-    postedAt: new Date(j.postedAt),
-  }));
+  return [];
 }
 
 /**
@@ -478,10 +467,16 @@ export async function getJobBySlugWithStatus(slug: string) {
           status: jobs.status,
           featured: jobs.featured,
           lastSeenAt: jobs.lastSeenAt,
+          updatedAt: jobs.updatedAt,
+          isWalkin: jobs.isWalkin,
+          walkinDate: jobs.walkinDate,
+          walkinVenue: jobs.walkinVenue,
           companyId: companies.id,
+          companyCityId: companies.cityId,
           companyName: companies.name,
           companySlug: companies.slug,
           companyLogo: companies.logoUrl,
+          companyWebsite: companies.websiteUrl,
           companySector: companies.sector,
           companyLocation: companies.locationName,
         })
@@ -522,9 +517,10 @@ export async function getJobBySlugWithStatus(slug: string) {
 export async function getActiveJobsByCompany(companyId: number) {
   if (process.env.DATABASE_URL) {
     try {
-      const active = await db
+      return await db
         .select({
           id: jobs.id,
+          cityId: jobs.cityId,
           title: jobs.title,
           slug: jobs.slug,
           location: jobs.location,
@@ -537,26 +533,13 @@ export async function getActiveJobsByCompany(companyId: number) {
         })
         .from(jobs)
         .innerJoin(companies, eq(jobs.companyId, companies.id))
-        .where(and(eq(jobs.companyId, companyId), eq(jobs.status, "ACTIVE")))
+        .where(and(eq(jobs.companyId, companyId), getActiveJobCondition()))
         .orderBy(desc(jobs.postedAt))
         .limit(5);
-
-      if (active.length > 0) return active;
     } catch {
       // Fall through to fallback
     }
   }
 
-  return JOBS_DATA.slice(0, 3).map((j) => ({
-    id: j.id,
-    title: j.title,
-    slug: j.slug,
-    location: j.location,
-    remoteType: j.remoteType,
-    employmentType: j.employmentType,
-    postedAt: new Date(j.postedAt),
-    companyName: j.companyName,
-    companySlug: j.companySlug,
-    companyLogo: j.companyLogo ?? null,
-  }));
+  return [];
 }

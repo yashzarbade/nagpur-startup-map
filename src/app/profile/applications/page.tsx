@@ -8,6 +8,7 @@ import { db } from "@/db";
 import { jobApplications, jobs, companies } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { SITE } from "@/lib/constants";
+import { getCitySlugMap, resolveCitySlug } from "@/lib/cities";
 
 export const metadata: Metadata = {
   title: "My Applications",
@@ -40,29 +41,33 @@ export default async function ApplicationsPage() {
   }
 
   let applications: any[] = [];
+  let citySlugMap: Record<number, string> = {};
   try {
-    applications = await db
-      .select({
-        id: jobApplications.id,
-        status: jobApplications.status,
-        coverMessage: jobApplications.coverMessage,
-        createdAt: jobApplications.createdAt,
-        updatedAt: jobApplications.updatedAt,
-        statusChangedAt: jobApplications.statusChangedAt,
-        jobTitle: jobs.title,
-        jobSlug: jobs.slug,
-        jobLocation: jobs.location,
-        jobStatus: jobs.status,
-        jobCityId: jobs.cityId,
-        companyName: companies.name,
-        companySlug: companies.slug,
-        companyLogo: companies.logoUrl,
-      })
-      .from(jobApplications)
-      .innerJoin(jobs, eq(jobApplications.jobId, jobs.id))
-      .innerJoin(companies, eq(jobApplications.companyId, companies.id))
-      .where(eq(jobApplications.userId, user.id))
-      .orderBy(desc(jobApplications.createdAt));
+    [applications, citySlugMap] = await Promise.all([
+      db
+        .select({
+          id: jobApplications.id,
+          status: jobApplications.status,
+          coverMessage: jobApplications.coverMessage,
+          createdAt: jobApplications.createdAt,
+          updatedAt: jobApplications.updatedAt,
+          statusChangedAt: jobApplications.statusChangedAt,
+          jobTitle: jobs.title,
+          jobSlug: jobs.slug,
+          jobLocation: jobs.location,
+          jobStatus: jobs.status,
+          jobCityId: jobs.cityId,
+          companyName: companies.name,
+          companySlug: companies.slug,
+          companyLogo: companies.logoUrl,
+        })
+        .from(jobApplications)
+        .innerJoin(jobs, eq(jobApplications.jobId, jobs.id))
+        .innerJoin(companies, eq(jobApplications.companyId, companies.id))
+        .where(eq(jobApplications.userId, user.id))
+        .orderBy(desc(jobApplications.createdAt)),
+      getCitySlugMap(),
+    ]);
   } catch (err) {
     console.error("[applications] Error loading applications:", err);
   }
@@ -88,7 +93,11 @@ export default async function ApplicationsPage() {
           {applications.map((app) => {
             const config = statusConfig[app.status] || statusConfig.APPLIED;
             const StatusIcon = config.icon;
-            const citySlug = app.jobCityId === 3 ? "indore" : app.jobCityId === 6 ? "bhopal" : "nagpur";
+            const citySlug = resolveCitySlug({
+              cityId: app.jobCityId,
+              cityIdMap: citySlugMap,
+              locationHint: app.jobLocation,
+            });
 
             return (
               <div

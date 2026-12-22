@@ -16,8 +16,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const sector = SECTORS.find((s) => s.slug === sectorSlug);
   if (!city || !sector) return { title: "Sector Not Found" };
 
-  const title = `${sector.label} Companies & Startups in ${city.name} | ${city.name} Startup Map`;
-  const description = `Explore top ${sector.label} companies, startups, and tech products in ${city.name}, ${city.state}. Browse verified companies and open job roles.`;
+  const title = `${sector.label} Companies & Startups in ${city.name} | ${SITE.name}`;
+  const description = `Explore ${sector.label} companies, startups, and tech products in ${city.name}, ${city.state}. Browse directory listings and active job roles.`;
 
   return {
     title,

@@ -61,7 +61,7 @@ export async function fetchAshbyJobs(boardName: string): Promise<NormalizedJob[]
   const response = await fetch(url, {
     headers: {
       "Accept": "application/json",
-      "User-Agent": "NagpurStartupMap/1.0 (job-aggregator)",
+      "User-Agent": "CentralIndiaTech/1.0 (job-aggregator)",
     },
     signal: AbortSignal.timeout(15000),
   });

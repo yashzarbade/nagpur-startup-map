@@ -27,9 +27,6 @@ export const metadata: Metadata = {
     "Nagpur startups",
     "Indore startups",
     "Bhopal startups",
-    "Nagpur startup map",
-    "Indore startup map",
-    "Bhopal startup map",
     "startups in Nagpur",
     "startups in Indore",
     "startups in Bhopal",
@@ -121,7 +118,7 @@ export default function RootLayout({
                   "@type": "SearchAction",
                   target: {
                     "@type": "EntryPoint",
-                    urlTemplate: `${SITE.url}/startups?search={search_term_string}`,
+                    urlTemplate: `${SITE.url}/nagpur/startups?search={search_term_string}`,
                   },
                   "query-input": "required name=search_term_string",
                 },

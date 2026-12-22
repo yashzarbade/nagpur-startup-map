@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Calendar, MapPin, Clock, ExternalLink } from "lucide-react";
 import { cn, eventUrl, formatDate } from "@/lib/utils";
+import { resolveCitySlug } from "@/lib/city-utils";
 
 interface EventCardProps {
   title: string;
@@ -65,12 +66,11 @@ export function EventCard({
   const month = d.toLocaleDateString("en-IN", { month: "short" }).toUpperCase();
   const day = d.getDate();
 
-  const activeCity =
-    citySlug ||
-    (cityId === 3 ? "indore" : cityId === 1 ? "nagpur" : undefined) ||
-    (location?.toLowerCase().includes("indore") || venue?.toLowerCase().includes("indore")
-      ? "indore"
-      : "nagpur");
+  const activeCity = resolveCitySlug({
+    citySlug,
+    cityId,
+    locationHint: location || venue,
+  });
 
   return (
     <Link

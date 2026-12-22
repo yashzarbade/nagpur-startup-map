@@ -37,7 +37,7 @@ export async function getUpcomingEvents(limit?: number, cityId?: number) {
     }
   }
 
-  const citySlug = cityId === 3 ? "indore" : "nagpur";
+  const citySlug = cityId === 3 ? "indore" : cityId === 6 ? "bhopal" : "nagpur";
   const staticEvents = getEventsForCity(citySlug)
     .filter((e) => e.status === "UPCOMING" && new Date(e.date) >= new Date())
     .map((e) => ({
@@ -70,13 +70,13 @@ export async function getEventBySlug(slug: string, cityId?: number) {
     }
   }
 
-  const citySlug = cityId === 3 ? "indore" : "nagpur";
+  const citySlug = cityId === 3 ? "indore" : cityId === 6 ? "bhopal" : "nagpur";
   const ev = getEventsForCity(citySlug).find((e) => e.slug === slug);
   if (!ev) return null;
 
   return {
     ...ev,
-    cityId: cityId || (citySlug === "indore" ? 3 : 1),
+    cityId: cityId || (citySlug === "indore" ? 3 : citySlug === "bhopal" ? 6 : 1),
     date: new Date(ev.date),
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -109,7 +109,10 @@ export async function getAllEventSlugs(cityId?: number) {
  * Get paginated events
  */
 export async function getEvents(page = 1, eventType?: string, cityId?: number) {
-  const conditions = [gte(events.date, new Date())];
+  const conditions = [
+    eq(events.status, "UPCOMING"),
+    gte(events.date, new Date()),
+  ];
   if (eventType) {
     conditions.push(eq(events.eventType, eventType as any));
   }
