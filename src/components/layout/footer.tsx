@@ -17,6 +17,7 @@ const footerLinks = {
     { label: "Walk-in Drives", href: "/walkins" },
     { label: "Tech Events", href: "/events" },
     { label: "Founders Network", href: "/founders" },
+    { label: "Blog & Guides", href: "/blog" },
     { label: "Hiring Companies", href: "/hiring" },
     { label: "Local Talent Pool", href: "/talent" },
   ],

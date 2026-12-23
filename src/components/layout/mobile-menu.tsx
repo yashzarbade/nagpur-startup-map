@@ -21,6 +21,7 @@ export function MobileMenu() {
     { label: "Events", href: `/${city}/events` },
     { label: "Founders", href: `/${city}/founders` },
     { label: "Hiring", href: `/${city}/hiring` },
+    { label: "Blog", href: "/blog" },
     { label: "Talent", href: "/talent" },
     { label: "Submit", href: "/submit" },
     { label: "Advertise", href: "/advertise" },

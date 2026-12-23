@@ -6,10 +6,22 @@ import { getAllCompanySlugs } from "@/lib/queries/companies";
 import { getActiveJobSlugs } from "@/lib/queries/jobs";
 import { getAllEventSlugs } from "@/lib/queries/events";
 import { getWalkins } from "@/lib/queries/walkins";
+import { getAllPublishedPosts } from "@/lib/blog";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = SITE.url;
   const citySlugMap = await getCitySlugMap();
+  const publishedBlogPosts = getAllPublishedPosts();
+  const latestBlogMod =
+    publishedBlogPosts.length > 0
+      ? new Date(
+          Math.max(
+            ...publishedBlogPosts.map((p) =>
+              new Date(p.updatedAt || p.publishedAt).getTime()
+            )
+          )
+        )
+      : undefined;
 
   // Root platform pages
   const staticPages: MetadataRoute.Sitemap = [
@@ -22,6 +34,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       url: `${baseUrl}/about`,
       changeFrequency: "monthly",
       priority: 0.5,
+    },
+    {
+      url: `${baseUrl}/blog`,
+      ...(latestBlogMod ? { lastModified: latestBlogMod } : {}),
+      changeFrequency: "weekly",
+      priority: 0.8,
     },
     {
       url: `${baseUrl}/contact`,
@@ -242,6 +260,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }));
 
+  const blogPages: MetadataRoute.Sitemap = publishedBlogPosts.map((post) => ({
+    url: `${baseUrl}/blog/${post.slug}`,
+    lastModified: new Date(post.updatedAt || post.publishedAt),
+    changeFrequency: "monthly" as const,
+    priority: 0.75,
+  }));
+
   return [
     ...staticPages,
     ...cityPages,
@@ -251,5 +276,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...eventPages,
     ...founderPages,
     ...talentPages,
+    ...blogPages,
   ];
 }

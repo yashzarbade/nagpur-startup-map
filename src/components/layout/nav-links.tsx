@@ -16,6 +16,7 @@ export function NavLinks() {
     { label: "Walk-Ins", href: `/walkins` },
     { label: "Events", href: `/${city}/events` },
     { label: "Founders", href: `/${city}/founders` },
+    { label: "Blog", href: `/blog` },
     { label: "Hiring", href: `/${city}/hiring` },
   ];
 

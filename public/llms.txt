@@ -15,6 +15,7 @@
 - [Indore Active Jobs](https://centralindiatech.com/indore/jobs)
 - [Bhopal Active Jobs](https://centralindiatech.com/bhopal/jobs)
 - [Walk-in Drives](https://centralindiatech.com/walkins)
+- [Blog & Guides](https://centralindiatech.com/blog): Guides on Nagpur, Indore, and Bhopal tech ecosystems, active software jobs, and startup verification.
 
 ## Trust, Verification & Policies
 - [About & Editorial Policy](https://centralindiatech.com/about#editorial-policy): How profiles are sourced, how verification states differ (Verified, Claimed, Community Submitted, Pending Verification), how jobs expire (explicit validThrough or 30-day freshness window), and how sponsored placements are disclosed (`rel="sponsored"`).
